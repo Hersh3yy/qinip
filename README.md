@@ -1,7 +1,7 @@
 # DJ Player — Developer / LLM README
 
 Rust desktop MP3 audition tool (egui + cpal + symphonia + aubio).  
-**Current ship target: v1** (single-deck player + analysis).  
+**v2 shipped** (1–2 decks, tempo + pitch lock, EQ knobs, sync).  
 End-user docs: [`USER_MANUAL.md`](./USER_MANUAL.md).
 
 ---
@@ -22,31 +22,37 @@ Apple Silicon aubio: use crate features `bindgen` + `builtin` (bundled C). Do no
 
 ---
 
-## Architecture (v1)
+## Architecture (v2)
 
 ```
 UI thread (eframe App::logic / App::ui)
-  ├── playlist state, EQ gains, selection, autoplay
+  ├── playlist state, 1–2 visible decks (add Deck B), EQ/tempo/selection, autoplay
   ├── polls worker + analysis channels
-  └── PlaybackEngine::poll() applies Load/Play/Seek/EQ commands
+  └── PlaybackEngine::poll() applies deck-scoped commands
 
 Worker thread
   └── decode MP3 → TrackReady → UI caches audio + band waveform
       └── spawn BPM/key analysis → AnalysisComplete
 
-cpal audio callback
-  └── reads decoded buffer + LiveEq (biquad) → device
+cpal audio callback (single stream)
+  └── for each deck: fractional playhead + LiveEq → mix → soft-clip → device
 ```
+
+### Tempo
+The tempo fader (×0.5–×1.5) changes playback speed. **Keep pitch** (default on) uses WSOLA (`wsola` crate) so speed changes without the chipmunk pitch shift. Uncheck it for classic resampling (pitch tracks tempo). **Reset** returns to 1.0×; **Sync → A/B** matches this deck’s effective BPM to the other deck (prefers ×½/×2 if that stays in range nearer 1.0×). Position / duration are always reported in source-file seconds.
 
 ### Core types
 
 | Type | Role |
 |------|------|
 | `DecodedAudio` | Interleaved `f32` samples + rate + channels |
+| `DeckId` | `A = 0` / `B = 1` — indexes per-deck state everywhere |
+| `DeckUi` | Per-deck UI state: loaded path, EQ, tempo, seek slider, listen tracking |
+| `DeckStatus` | UI-readable snapshot of playhead/duration/playing for one deck |
 | `TrackEntry` | Playlist row: path, tags, BPM/key/camelot, analysis state, listened_secs/played |
 | `EqGains` / `LiveEq` | 4-band gains; band-sum EQ (0% all = silence; ~100% all = dry passthrough) |
 | `BandWaveform` | Per-band min/max peaks for colored waveform |
-| `PlaybackEngine` | Command channel + shared atomics; playhead advances **only** in cpal callback |
+| `PlaybackEngine` | Facade over 2-deck shared state + command channel; callback mixes both decks |
 
 ### Established patterns (do not reinvent)
 
@@ -55,9 +61,11 @@ cpal audio callback
 3. **Biquads are stateful** — `.run()` sample-by-sample in order; never `rayon` over filter state.
 4. **Chunk-and-summarize** for waveforms / band heatmaps.
 5. **Identity by `PathBuf`** in caches/workers (not playlist index) so append/remove stay coherent.
-6. **`played` / autoplay chain**: accumulate `listened_secs` while cpal is playing; threshold **20s** (`TrackEntry::PLAYED_THRESHOLD_SECS`).
+6. **`played` / autoplay chain**: accumulate `listened_secs` per `DeckUi` while cpal is playing; threshold **20s** (`TrackEntry::PLAYED_THRESHOLD_SECS`). Autoplay chains on the **same deck** that finished.
 7. **Playlist load appends**; never wipe on second folder load.
-8. **Click = select**, **double-click / Enter = play**, **Backspace/Delete = remove from list only**.
+8. **Click = select row only** (no waveform change), **double-click / Enter = load onto selected deck** (auto-plays only when a single deck is active), **Backspace/Delete = remove from list only**, **drag title cell = reorder**.
+9. **Waveform source = selected deck's loaded path** — not the playlist highlight.
+10. **`pending_deck: HashMap<PathBuf, DeckId>`** bridges the decode worker (path-keyed) to deck assignment; cleared on TrackReady or Failed.
 
 ---
 
@@ -66,12 +74,14 @@ cpal audio callback
 | File | Responsibility |
 |------|----------------|
 | `src/main.rs` | `eframe::run_native` |
-| `src/app.rs` | UI, playlist interaction, EQ knobs, waveform draw, autoplay |
-| `src/playlist.rs` | Scan/append MP3s, `TrackEntry`, Camelot via key helper |
+| `src/app.rs` | App state, worker/deck orchestration, autoplay, shell layout |
+| `src/ui/deck.rs` | Deck panel, waveform, EQ/tempo controls |
+| `src/ui/playlist.rs` | Playlist grid, title cell, drag-reorder |
+| `src/playlist.rs` | Scan/append MP3s, `TrackEntry`, Camelot via key helper, `reorder()` |
 | `src/decode.rs` | Symphonia decode + ID3 probe (title/artist/track#) |
-| `src/playback.rs` | cpal output, seek, volume, live EQ |
+| `src/playback.rs` | `DeckId`, `DeckStatus`, 2-deck mixer, tempo (WSOLA / chipmunk), cpal, live EQ |
 | `src/eq.rs` | `EqGains`, `LiveEq`, `band_waveform_peaks`, band colors |
-| `src/knob.rs` | Circular EQ knob widget |
+| `src/knob.rs` | Physical EQ knob widget + horizontal tempo fader |
 | `src/worker.rs` | Background decode jobs (path-keyed) |
 | `src/bpm.rs` | aubio tempo |
 | `src/key.rs` | Chroma / Krumhansl-style key + `to_camelot` |
@@ -103,13 +113,14 @@ cpal audio callback
 
 ---
 
-## Known v1 limitations
+## Known v2 limitations
 
-- Single deck / one playing buffer.
-- No tempo/pitch control.
+- Tempo is chipmunk-mode only (pitch tracks speed); no true timestretch DSP.
+- No per-deck volume / crossfader — single master Vol.
 - No persistence / tag write-back.
 - Band EQ uses overlapping filters; unity uses dry passthrough to avoid coloration.
 - Short tracks (&lt;20s) never get `played` ✓ and won’t chain autoplay under current rule.
+- Soft clip at ±1.0 prevents hard clipping when both decks play hot, but may colour loud mixes.
 
 ---
 
@@ -118,8 +129,8 @@ cpal audio callback
 | Version | Focus |
 |---------|--------|
 | **v1** | Folder playlist, playback, waveform+EQ, BPM/key/Camelot, autoplay |
-| **v2** | Multi-deck load, BPM slider, physical-looking control strip, selection vs waveform, responsive layout |
-| **v3+** | Tag write-back, Rekordbox export, installable release, richer per-deck gear UI |
+| **v2** | Two-deck mixer, tempo (chipmunk), physical controls, responsive layout, selection vs waveform, drag-reorder |
+| **v3+** | True timestretch, per-deck volume/crossfader, tag write-back, Rekordbox export, installable release |
 
 ---
 

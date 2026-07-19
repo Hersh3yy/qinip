@@ -7,6 +7,7 @@ pub mod playlist;
 pub mod playback;
 pub mod worker;
 pub mod app;
+pub mod ui;
 pub mod dev;
 pub mod eq;
 pub mod knob;

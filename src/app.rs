@@ -9,12 +9,16 @@ use eframe::egui;
 use crate::bpm::detect_bpm;
 use crate::decode::DecodedAudio;
 use crate::dev;
-use crate::eq::{band_waveform_peaks, BandWaveform, EqGains, BAND_COLORS, BAND_LABELS};
+use crate::eq::{band_waveform_peaks, BandWaveform, EqGains};
 use crate::key::detect_key;
-use crate::knob::eq_knob;
-use crate::playback::PlaybackEngine;
+use crate::playback::{DeckId, PlaybackEngine};
 use crate::playlist::{AnalysisState, Playlist};
+use crate::ui::format_clock;
 use crate::worker::{AnalysisWorker, WorkerJob, WorkerUpdate};
+
+// ---------------------------------------------------------------------------
+// Internal types
+// ---------------------------------------------------------------------------
 
 struct AnalysisResult {
     path: PathBuf,
@@ -22,24 +26,71 @@ struct AnalysisResult {
     key: String,
 }
 
+/// Per-deck UI state. Decks are identified by path (not playlist index).
+pub(crate) struct DeckUi {
+    pub(crate) loaded_path: Option<PathBuf>,
+    pub(crate) eq: EqGains,
+    /// Tempo multiplier. 1.0 = original speed.
+    pub(crate) tempo: f32,
+    pub(crate) seek_slider: f64,
+    /// True once the currently loaded track has been listened to ≥20s.
+    pub(crate) was_played: bool,
+    pub(crate) last_listen_at: Option<f64>,
+}
+
+impl Default for DeckUi {
+    fn default() -> Self {
+        Self {
+            loaded_path: None,
+            eq: EqGains::default(),
+            tempo: 1.0,
+            seek_slider: 0.0,
+            was_played: false,
+            last_listen_at: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// App
+// ---------------------------------------------------------------------------
+
 pub struct DjApp {
-    playlist: Playlist,
-    playback: PlaybackEngine,
+    pub(crate) playlist: Playlist,
+    pub(crate) playback: PlaybackEngine,
     worker: AnalysisWorker,
     updates_rx: Receiver<WorkerUpdate>,
     analysis_tx: Sender<AnalysisResult>,
     analysis_rx: Receiver<AnalysisResult>,
     audio_cache: HashMap<PathBuf, Arc<DecodedAudio>>,
-    waveform_cache: HashMap<PathBuf, BandWaveform>,
-    selected: Option<usize>,
-    playing_track: Option<usize>,
+    pub(crate) waveform_cache: HashMap<PathBuf, BandWaveform>,
+
+    /// Per-deck state (indexed by `DeckId as usize`). Engine always has 2; UI may show 1.
+    pub(crate) decks: [DeckUi; 2],
+    /// How many decks are visible/usable in the UI (1 or 2).
+    pub(crate) deck_count: usize,
+    /// The deck whose controls / waveform are shown in the main view.
+    pub(crate) selected_deck: DeckId,
+    /// Map from in-flight decode path → (deck, start playing when ready).
+    pending_deck: HashMap<PathBuf, (DeckId, bool)>,
+
+    /// Highlighted playlist row (does NOT affect the waveform display).
+    pub(crate) selected: Option<usize>,
+
+    /// Drag-to-reorder state: source row index + accumulated Y delta.
+    pub(crate) drag_source: Option<usize>,
+    pub(crate) drag_acc_y: f32,
+
+    /// True while the transport seek slider is being dragged.
+    scrubbing: bool,
+    /// Last time we committed a seek during scrub (seconds, `ctx` time).
+    scrub_last_seek_at: f64,
+
     volume: f32,
-    eq: EqGains,
-    seek_slider: f64,
     status_message: String,
     autoplay: bool,
-    was_playing: bool,
-    last_listen_at: Option<f64>,
+    /// When true, tempo changes speed without shifting pitch (WSOLA).
+    pub(crate) keep_pitch: bool,
 }
 
 impl DjApp {
@@ -62,17 +113,25 @@ impl DjApp {
             analysis_rx,
             audio_cache: HashMap::new(),
             waveform_cache: HashMap::new(),
+            decks: [DeckUi::default(), DeckUi::default()],
+            deck_count: 1,
+            selected_deck: DeckId::A,
+            pending_deck: HashMap::new(),
             selected: None,
-            playing_track: None,
+            drag_source: None,
+            drag_acc_y: 0.0,
+            scrubbing: false,
+            scrub_last_seek_at: 0.0,
             volume: 0.85,
-            eq: EqGains::default(),
-            seek_slider: 0.0,
             status_message: "Load a folder or drop MP3s to begin.".to_string(),
             autoplay: true,
-            was_playing: false,
-            last_listen_at: None,
+            keep_pitch: true,
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Background worker polling
+    // -----------------------------------------------------------------------
 
     fn poll_worker(&mut self) {
         while let Ok(update) = self.updates_rx.try_recv() {
@@ -80,7 +139,7 @@ impl DjApp {
                 WorkerUpdate::TrackReady {
                     path,
                     audio,
-                    autoplay,
+                    autoplay: _,
                 } => {
                     let Some(track_index) = self.playlist.index_of(&path) else {
                         continue;
@@ -107,11 +166,23 @@ impl DjApp {
                     self.audio_cache.insert(path.clone(), Arc::clone(&audio));
                     self.spawn_analysis(path.clone(), audio);
 
-                    if autoplay {
-                        self.play_track(track_index, true);
+                    if let Some((deck_id, start_playing)) = self.pending_deck.remove(&path) {
+                        self.finalize_load_on_deck(
+                            deck_id,
+                            track_index,
+                            &path.clone(),
+                            start_playing,
+                        );
                     }
                 }
                 WorkerUpdate::Failed { path, message } => {
+                    self.pending_deck.remove(&path);
+                    // Clear deck loaded_path if it was waiting
+                    for deck in &mut self.decks {
+                        if deck.loaded_path.as_ref() == Some(&path) {
+                            deck.loaded_path = None;
+                        }
+                    }
                     if let Some(track_index) = self.playlist.index_of(&path)
                         && let Some(track) = self.playlist.tracks.get_mut(track_index)
                     {
@@ -146,7 +217,6 @@ impl DjApp {
             let bpm_result = detect_bpm(&audio);
             let key_result = detect_key(&audio);
             dev::log_timing(&format!("bpm+key {}", path.display()), start);
-
             let _ = tx.send(AnalysisResult {
                 path,
                 bpm: bpm_result.bpm,
@@ -154,6 +224,10 @@ impl DjApp {
             });
         });
     }
+
+    // -----------------------------------------------------------------------
+    // Folder / file loading
+    // -----------------------------------------------------------------------
 
     fn load_folder(&mut self, folder: PathBuf) {
         let added = self.playlist.append_folder(&folder);
@@ -210,82 +284,247 @@ impl DjApp {
         dev::log("queued analyze-pending");
     }
 
-    fn select_track(&mut self, index: usize) {
-        self.selected = Some(index);
-        if let Some(track) = self.playlist.tracks.get(index) {
-            self.status_message = format!("Selected {}", track.display_label());
-            dev::log(format!("selected track #{index}"));
-        }
+    // -----------------------------------------------------------------------
+    // Deck operations
+    // -----------------------------------------------------------------------
+
+    /// With one deck, loads auto-start. With two decks, load only — press Play on the deck.
+    fn should_auto_start_on_load(&self) -> bool {
+        self.deck_count <= 1
     }
 
-    fn request_play(&mut self, index: usize) {
-        self.selected = Some(index);
+    pub(crate) fn remove_deck_b(&mut self) {
+        if self.deck_count < 2 {
+            return;
+        }
+        let _ = self.playback.pause(DeckId::B);
+        self.decks[1] = DeckUi::default();
+        self.deck_count = 1;
+        if self.selected_deck == DeckId::B {
+            self.selected_deck = DeckId::A;
+        }
+        // Drop any in-flight load aimed at B.
+        self.pending_deck
+            .retain(|_, (deck, _)| *deck != DeckId::B);
+        self.status_message = "Deck B removed.".to_string();
+        dev::log("deck_count → 1");
+    }
 
-        if self
-            .playlist
-            .tracks
-            .get(index)
-            .is_some_and(|t| self.audio_cache.contains_key(&t.path))
-        {
-            self.play_track(index, true);
+    /// Analyzed BPM for the track loaded on a deck (ignores tempo fader).
+    pub(crate) fn deck_source_bpm(&self, deck_id: DeckId) -> Option<f32> {
+        let path = self.decks[deck_id as usize].loaded_path.as_ref()?;
+        let index = self.playlist.index_of(path)?;
+        self.playlist.tracks.get(index)?.bpm
+    }
+
+    /// Effective BPM = source BPM × tempo multiplier.
+    pub(crate) fn deck_effective_bpm(&self, deck_id: DeckId) -> Option<f32> {
+        let bpm = self.deck_source_bpm(deck_id)?;
+        Some(bpm * self.decks[deck_id as usize].tempo)
+    }
+
+    pub(crate) fn reset_tempo(&mut self, deck_id: DeckId) {
+        let deck_idx = deck_id as usize;
+        self.decks[deck_idx].tempo = 1.0;
+        let _ = self.playback.set_tempo(deck_id, 1.0);
+        self.selected_deck = deck_id;
+        self.status_message = format!("Deck {}: tempo reset to 1.0×", ["A", "B"][deck_idx]);
+    }
+
+    /// Set this deck's tempo so its effective BPM matches the other deck
+    /// (or half/double if that lands closer to 1.0× within the fader range).
+    pub(crate) fn sync_tempo_to_other(&mut self, deck_id: DeckId) {
+        if self.deck_count < 2 {
+            self.status_message = "Sync needs both decks.".to_string();
+            return;
+        }
+        let other = if deck_id == DeckId::A {
+            DeckId::B
+        } else {
+            DeckId::A
+        };
+        let Some(my_bpm) = self.deck_source_bpm(deck_id) else {
+            self.status_message = "Sync: this deck needs an analyzed BPM.".to_string();
+            return;
+        };
+        let Some(other_eff) = self.deck_effective_bpm(other) else {
+            self.status_message = "Sync: other deck needs a loaded track with BPM.".to_string();
+            return;
+        };
+        if my_bpm <= 0.0 || other_eff <= 0.0 {
             return;
         }
 
-        if let Some(track) = self.playlist.tracks.get_mut(index) {
-            track.analysis = AnalysisState::Loading;
-            let path = track.path.clone();
-            let label = track.display_label();
+        let Some(tempo) = tempo_to_match_bpm(my_bpm, other_eff) else {
+            self.status_message = format!(
+                "Sync: can't match {other_eff:.1} BPM within ×0.5–×1.5 from {my_bpm:.1}"
+            );
+            return;
+        };
+
+        let deck_idx = deck_id as usize;
+        self.decks[deck_idx].tempo = tempo;
+        let _ = self.playback.set_tempo(deck_id, tempo);
+        self.selected_deck = deck_id;
+        let eff = my_bpm * tempo;
+        self.status_message = format!(
+            "Deck {}: synced → {eff:.1} BPM (×{tempo:.3})",
+            ["A", "B"][deck_idx]
+        );
+        dev::log(format!(
+            "deck {deck_idx}: sync tempo={tempo:.3} → {eff:.1} BPM (other {other_eff:.1})"
+        ));
+    }
+
+    /// Load a playlist track onto a specific deck.
+    pub(crate) fn load_onto_deck(&mut self, deck_id: DeckId, playlist_index: usize) {
+        let start_playing = self.should_auto_start_on_load();
+        self.load_onto_deck_inner(deck_id, playlist_index, start_playing);
+    }
+
+    /// Load and always start playback (autoplay-next chain).
+    fn load_onto_deck_and_play(&mut self, deck_id: DeckId, playlist_index: usize) {
+        self.load_onto_deck_inner(deck_id, playlist_index, true);
+    }
+
+    fn load_onto_deck_inner(
+        &mut self,
+        deck_id: DeckId,
+        playlist_index: usize,
+        start_playing: bool,
+    ) {
+        let deck_idx = deck_id as usize;
+        if deck_idx >= self.deck_count {
+            return;
+        }
+        let Some(track) = self.playlist.tracks.get(playlist_index) else {
+            return;
+        };
+        let path = track.path.clone();
+        self.selected = Some(playlist_index);
+        self.selected_deck = deck_id;
+
+        if let Some(audio) = self.audio_cache.get(&path).map(|a| (**a).clone()) {
+            self.apply_loaded_track(deck_id, playlist_index, path, audio, start_playing);
+        } else {
+            if let Some(t) = self.playlist.tracks.get_mut(playlist_index) {
+                t.analysis = AnalysisState::Loading;
+            }
+            self.pending_deck
+                .insert(path.clone(), (deck_id, start_playing));
             self.worker.enqueue(WorkerJob::LoadTrack {
-                path,
+                path: path.clone(),
                 autoplay: true,
             });
-            self.status_message = format!("Loading {label}…");
-            dev::log(format!("request play #{index}: {label}"));
+            self.decks[deck_idx].loaded_path = Some(path);
+            self.status_message = format!("Loading for deck {}…", ["A", "B"][deck_idx]);
+            dev::log(format!("deck {deck_idx}: decoding #{playlist_index}"));
         }
     }
 
-    fn play_track(&mut self, index: usize, restart: bool) {
-        let Some(path) = self.playlist.tracks.get(index).map(|t| t.path.clone()) else {
+    /// Called from `poll_worker` once a decode completes for a pending deck load.
+    fn finalize_load_on_deck(
+        &mut self,
+        deck_id: DeckId,
+        playlist_index: usize,
+        path: &PathBuf,
+        start_playing: bool,
+    ) {
+        let Some(audio) = self.audio_cache.get(path).map(|a| (**a).clone()) else {
             return;
         };
-        let Some(audio) = self.audio_cache.get(&path).map(|a| (**a).clone()) else {
-            dev::log(format!("play_track #{index} — not in cache yet"));
-            return;
-        };
+        self.apply_loaded_track(
+            deck_id,
+            playlist_index,
+            path.clone(),
+            audio,
+            start_playing,
+        );
+    }
 
-        let _ = self.playback.load(audio);
-        if restart {
-            let _ = self.playback.seek_secs(0.0);
+    fn apply_loaded_track(
+        &mut self,
+        deck_id: DeckId,
+        playlist_index: usize,
+        path: PathBuf,
+        audio: DecodedAudio,
+        start_playing: bool,
+    ) {
+        let deck_idx = deck_id as usize;
+        let eq = self.decks[deck_idx].eq;
+        let tempo = self.decks[deck_idx].tempo;
+        let _ = self.playback.load(deck_id, audio);
+        let _ = self.playback.seek_secs(deck_id, 0.0);
+        let _ = self.playback.set_eq(deck_id, eq);
+        let _ = self.playback.set_tempo(deck_id, tempo);
+        let _ = self.playback.set_keep_pitch(self.keep_pitch);
+        if start_playing {
+            let _ = self.playback.play(deck_id);
+        } else {
+            let _ = self.playback.pause(deck_id);
         }
-        let _ = self.playback.set_volume(self.volume);
-        let _ = self.playback.set_eq(self.eq);
-        let _ = self.playback.play();
-
-        self.playing_track = Some(index);
-        self.selected = Some(index);
-        self.last_listen_at = None;
-        self.was_playing = self
+        self.decks[deck_idx].loaded_path = Some(path);
+        self.decks[deck_idx].seek_slider = 0.0;
+        self.decks[deck_idx].last_listen_at = None;
+        self.decks[deck_idx].was_played = self
             .playlist
             .tracks
-            .get(index)
+            .get(playlist_index)
             .is_some_and(|t| t.qualifies_as_played());
-        self.status_message = format!("Playing {}", self.playlist.tracks[index].display_label());
-        dev::log(format!("playing track #{index}"));
+        let label = self
+            .playlist
+            .tracks
+            .get(playlist_index)
+            .map(|t| t.display_label())
+            .unwrap_or_default();
+        let verb = if start_playing { "playing" } else { "loaded" };
+        self.status_message = format!("Deck {}: {label} ({verb})", ["A", "B"][deck_idx]);
+        dev::log(format!(
+            "deck {deck_idx}: {verb} #{playlist_index}"
+        ));
     }
 
-    fn play_next(&mut self) {
-        let Some(current) = self.playing_track else {
+    pub(crate) fn toggle_deck_playback(&mut self, deck_id: DeckId) {
+        let deck_idx = deck_id as usize;
+        let status = self.playback.status(deck_id);
+        if status.is_playing() {
+            let _ = self.playback.pause(deck_id);
+            self.decks[deck_idx].last_listen_at = None;
+        } else if self.decks[deck_idx].loaded_path.is_some() {
+            let _ = self.playback.play(deck_id);
+        } else if let Some(pl_idx) = self.selected {
+            // Play button implies intent to hear it, even with two decks.
+            self.load_onto_deck_and_play(deck_id, pl_idx);
+        }
+    }
+
+    fn play_next_on_deck(&mut self, deck_id: DeckId) {
+        let deck_idx = deck_id as usize;
+        let Some(path) = self.decks[deck_idx].loaded_path.clone() else {
             return;
         };
-        let next = current + 1;
+        let Some(current_idx) = self.playlist.index_of(&path) else {
+            return;
+        };
+        let next = current_idx + 1;
         if next < self.playlist.tracks.len() {
-            dev::log(format!("autoplay next → #{next}"));
-            self.request_play(next);
+            dev::log(format!("autoplay next: deck {deck_idx} → #{next}"));
+            self.load_onto_deck_and_play(deck_id, next);
         } else {
-            self.playing_track = None;
-            self.was_playing = false;
-            self.status_message = "Playlist finished.".to_string();
-            dev::log("playlist finished");
+            self.status_message = format!("Deck {}: playlist finished", ["A", "B"][deck_idx]);
+            dev::log(format!("deck {deck_idx}: playlist finished"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Playlist management
+    // -----------------------------------------------------------------------
+
+    pub(crate) fn select_track(&mut self, index: usize) {
+        self.selected = Some(index);
+        if let Some(track) = self.playlist.tracks.get(index) {
+            self.status_message = format!("Selected: {}", track.display_label());
+            dev::log(format!("selected track #{index}"));
         }
     }
 
@@ -293,22 +532,22 @@ impl DjApp {
         let Some(index) = self.selected else {
             return;
         };
-
         let Some(removed) = self.playlist.remove_at(index) else {
             return;
         };
 
         self.audio_cache.remove(&removed.path);
         self.waveform_cache.remove(&removed.path);
+        self.pending_deck.remove(&removed.path);
 
-        if self.playing_track == Some(index) {
-            let _ = self.playback.pause();
-            self.playing_track = None;
-            self.was_playing = false;
-        } else if let Some(playing) = self.playing_track
-            && playing > index
-        {
-            self.playing_track = Some(playing - 1);
+        for deck_idx in 0..self.deck_count {
+            let deck_id = if deck_idx == 0 { DeckId::A } else { DeckId::B };
+            if self.decks[deck_idx].loaded_path.as_ref() == Some(&removed.path) {
+                let _ = self.playback.pause(deck_id);
+                self.decks[deck_idx].loaded_path = None;
+                self.decks[deck_idx].was_played = false;
+                self.decks[deck_idx].last_listen_at = None;
+            }
         }
 
         if self.playlist.tracks.is_empty() {
@@ -318,87 +557,82 @@ impl DjApp {
         }
 
         self.status_message = format!("Removed {} from playlist", removed.display_label());
-        dev::log(format!("removed from playlist: {}", removed.path.display()));
+        dev::log(format!("removed: {}", removed.path.display()));
     }
 
-    fn toggle_playback(&mut self) {
-        let status = self.playback.status();
-        if status.is_playing() {
-            let _ = self.playback.pause();
-            self.last_listen_at = None;
-        } else if self.playing_track.is_some() {
-            let _ = self.playback.play();
-        } else if let Some(index) = self.selected {
-            self.request_play(index);
+    // -----------------------------------------------------------------------
+    // Time tracking
+    // -----------------------------------------------------------------------
+
+    fn accumulate_listen_time(&mut self, now: f64) {
+        for deck_idx in 0..self.deck_count {
+            let deck_id = if deck_idx == 0 { DeckId::A } else { DeckId::B };
+            let is_playing = self.playback.status(deck_id).is_playing();
+
+            if !is_playing {
+                self.decks[deck_idx].last_listen_at = None;
+                continue;
+            }
+
+            let Some(path) = self.decks[deck_idx].loaded_path.clone() else {
+                continue;
+            };
+            let Some(track_idx) = self.playlist.index_of(&path) else {
+                continue;
+            };
+
+            if let Some(last) = self.decks[deck_idx].last_listen_at {
+                let dt = now - last;
+                if dt > 0.0 && dt < 1.0 {
+                    if let Some(track) = self.playlist.tracks.get_mut(track_idx) {
+                        track.mark_listened(dt);
+                        if track.qualifies_as_played() {
+                            self.decks[deck_idx].was_played = true;
+                        }
+                    }
+                }
+            }
+            self.decks[deck_idx].last_listen_at = Some(now);
         }
     }
 
+    fn maybe_autoplay_next(&mut self) {
+        for deck_idx in 0..self.deck_count {
+            let deck_id = if deck_idx == 0 { DeckId::A } else { DeckId::B };
+            let status = self.playback.status(deck_id);
+            let playing = status.is_playing();
+            let duration = status.duration_secs();
+            let position = status.position_secs();
+            let near_end = duration > 0.5 && position >= duration - 0.08;
+            let was_played = self.decks[deck_idx].was_played;
+
+            if was_played && !playing && near_end && self.autoplay {
+                self.decks[deck_idx].was_played = false;
+                self.decks[deck_idx].last_listen_at = None;
+                self.play_next_on_deck(deck_id);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Input
+    // -----------------------------------------------------------------------
+
     fn handle_keyboard(&mut self, ctx: &egui::Context) {
         let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
-        // macOS delete-key often arrives as Backspace; Delete covers Windows/Linux.
         let remove = ctx.input(|i| {
             i.key_pressed(egui::Key::Backspace) || i.key_pressed(egui::Key::Delete)
         });
 
-        if enter && let Some(index) = self.selected {
-            self.request_play(index);
+        if enter {
+            if let Some(index) = self.selected {
+                let deck = self.selected_deck;
+                self.load_onto_deck(deck, index);
+            }
         }
         if remove {
             self.remove_selected();
         }
-    }
-
-    fn accumulate_listen_time(&mut self, now: f64) {
-        let playing = self.playback.status().is_playing();
-        if !playing {
-            self.last_listen_at = None;
-            return;
-        }
-
-        let Some(index) = self.playing_track else {
-            self.last_listen_at = None;
-            return;
-        };
-
-        if let Some(last) = self.last_listen_at {
-            let dt = now - last;
-            if dt > 0.0 && dt < 1.0 {
-                if let Some(track) = self.playlist.tracks.get_mut(index) {
-                    track.mark_listened(dt);
-                    if track.qualifies_as_played() {
-                        self.was_playing = true;
-                    }
-                }
-            }
-        }
-
-        self.last_listen_at = Some(now);
-    }
-
-    fn maybe_autoplay_next(&mut self) {
-        let status = self.playback.status();
-        let playing = status.is_playing();
-        let duration = status.duration_secs();
-        let position = status.position_secs();
-        let near_end = duration > 0.5 && position >= duration - 0.08;
-
-        // Only chain to next track if this one was actually listened to (≥20s).
-        if self.was_playing && !playing && near_end && self.autoplay {
-            self.was_playing = false;
-            self.last_listen_at = None;
-            self.play_next();
-        }
-    }
-
-    fn seek_from_waveform_click(&mut self, fraction: f64) {
-        let duration = self.playback.status().duration_secs();
-        if duration <= 0.0 {
-            return;
-        }
-        let secs = (fraction * duration).clamp(0.0, duration);
-        self.seek_slider = secs;
-        let _ = self.playback.seek_secs(secs);
-        dev::log(format!("waveform seek -> {secs:.1}s"));
     }
 
     fn handle_drops(&mut self, ctx: &egui::Context) {
@@ -423,198 +657,11 @@ impl DjApp {
             self.load_paths(files);
         }
     }
-
-    fn draw_eq_knobs(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("EQ");
-            ui.add_space(8.0);
-
-            let mut changed = false;
-            let mut gains = [
-                (&mut self.eq.low, BAND_LABELS[0], BAND_COLORS[0]),
-                (&mut self.eq.low_mid, BAND_LABELS[1], BAND_COLORS[1]),
-                (&mut self.eq.hi_mid, BAND_LABELS[2], BAND_COLORS[2]),
-                (&mut self.eq.hi, BAND_LABELS[3], BAND_COLORS[3]),
-            ];
-
-            for (gain, label, color) in &mut gains {
-                let (r, g, b) = *color;
-                let knob_color = egui::Color32::from_rgb(r, g, b);
-
-                // Fixed slot per knob — nested layouts were stacking all four on top of each other.
-                ui.allocate_ui(egui::vec2(58.0, 78.0), |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new(*label)
-                                .color(knob_color)
-                                .small(),
-                        );
-                        if eq_knob(ui, gain, knob_color).changed() {
-                            changed = true;
-                        }
-                        ui.label(format!("{:.0}%", **gain * 100.0));
-                    });
-                });
-            }
-
-            if ui.button("Reset EQ").clicked() {
-                self.eq = EqGains::default();
-                changed = true;
-            }
-
-            if changed {
-                let _ = self.playback.set_eq(self.eq);
-            }
-        });
-    }
-
-    fn draw_waveform(&mut self, ui: &mut egui::Ui) {
-        let index = match self.playing_track.or(self.selected) {
-            Some(i) => i,
-            None => return,
-        };
-
-        let path = match self.playlist.tracks.get(index) {
-            Some(t) => t.path.clone(),
-            None => return,
-        };
-
-        let Some(bands) = self.waveform_cache.get(&path).cloned() else {
-            ui.label("Waveform will appear once the track is decoded…");
-            return;
-        };
-
-        let label = self.playlist.tracks[index].display_label();
-        ui.label(egui::RichText::new(label).strong());
-
-        self.draw_eq_knobs(ui);
-
-        let desired = egui::vec2(ui.available_width(), 110.0);
-        let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::CLICK);
-        let painter = ui.painter_at(rect);
-
-        painter.rect_filled(rect, 4.0, egui::Color32::from_gray(28));
-
-        let layers = [
-            (&bands.low, self.eq.low, BAND_COLORS[0]),
-            (&bands.low_mid, self.eq.low_mid, BAND_COLORS[1]),
-            (&bands.hi_mid, self.eq.hi_mid, BAND_COLORS[2]),
-            (&bands.hi, self.eq.hi, BAND_COLORS[3]),
-        ];
-
-        let mid_y = rect.center().y;
-        let half_h = rect.height() * 0.45;
-        let width = rect.width();
-        let n = bands
-            .low
-            .len()
-            .max(bands.low_mid.len())
-            .max(bands.hi_mid.len())
-            .max(bands.hi.len())
-            .max(1);
-
-        for (peaks, gain, (r, g, b)) in layers {
-            if gain <= 0.001 || peaks.is_empty() {
-                continue;
-            }
-
-            let alpha = ((gain / 2.0) * 220.0).clamp(20.0, 220.0) as u8;
-            let color = egui::Color32::from_rgba_unmultiplied(r, g, b, alpha);
-
-            for (i, &(min, max)) in peaks.iter().enumerate() {
-                let x = rect.left() + (i as f32 / n as f32) * width;
-                let y_top = mid_y - (max * gain).clamp(0.0, 1.5).min(1.0) * half_h;
-                let y_bot = mid_y - (min * gain).clamp(-1.5, 0.0).max(-1.0) * half_h;
-                painter.line_segment(
-                    [egui::pos2(x, y_top), egui::pos2(x, y_bot)],
-                    egui::Stroke::new(1.0, color),
-                );
-            }
-        }
-
-        let duration = self.playback.status().duration_secs();
-        if duration > 0.0 {
-            let fraction = (self.seek_slider / duration).clamp(0.0, 1.0) as f32;
-            let x = rect.left() + fraction * width;
-            painter.line_segment(
-                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(2.0, egui::Color32::WHITE),
-            );
-        }
-
-        if response.clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let fraction = ((pos.x - rect.left()) / width).clamp(0.0, 1.0) as f64;
-                self.seek_from_waveform_click(fraction);
-            }
-        }
-    }
-
-    fn draw_title_cell(&self, ui: &mut egui::Ui, index: usize, width: f32) -> egui::Response {
-        let track = &self.playlist.tracks[index];
-        let selected = self.selected == Some(index);
-        let playing = self.playing_track == Some(index);
-        let label = if playing {
-            format!("▶ {}", track.title)
-        } else {
-            track.title.clone()
-        };
-
-        let fill = match &track.analysis {
-            AnalysisState::Failed(_) => egui::Color32::from_rgb(90, 30, 30),
-            AnalysisState::Done => egui::Color32::from_rgb(35, 70, 45),
-            AnalysisState::Loading | AnalysisState::Analyzing => egui::Color32::from_rgb(80, 70, 20),
-            AnalysisState::Pending => egui::Color32::from_gray(45),
-        };
-
-        let progress = track.analysis_progress();
-        let animate = matches!(
-            track.analysis,
-            AnalysisState::Loading | AnalysisState::Analyzing
-        );
-
-        let desired = egui::vec2(width, 22.0);
-        let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::CLICK);
-
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 3.0, egui::Color32::from_gray(28));
-        let filled = egui::Rect::from_min_size(
-            rect.min,
-            egui::vec2(rect.width() * progress, rect.height()),
-        );
-        painter.rect_filled(filled, 3.0, fill);
-
-        if selected {
-            painter.rect_stroke(
-                rect,
-                3.0,
-                egui::Stroke::new(1.5, egui::Color32::WHITE),
-                egui::StrokeKind::Inside,
-            );
-        }
-
-        if animate {
-            let pulse = ((ui.input(|i| i.time) as f32 * 3.0).sin() * 0.5 + 0.5) * 40.0;
-            painter.rect_stroke(
-                rect,
-                3.0,
-                egui::Stroke::new(1.0, egui::Color32::from_gray(120 + pulse as u8)),
-                egui::StrokeKind::Outside,
-            );
-        }
-
-        painter.text(
-            rect.left_center() + egui::vec2(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(13.0),
-            egui::Color32::WHITE,
-        );
-
-        response
-            .on_hover_text(track.filename_label())
-    }
 }
+
+// ---------------------------------------------------------------------------
+// eframe::App
+// ---------------------------------------------------------------------------
 
 impl eframe::App for DjApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -627,9 +674,20 @@ impl eframe::App for DjApp {
         self.accumulate_listen_time(now);
         self.maybe_autoplay_next();
 
-        let status = self.playback.status();
-        if status.is_playing() {
-            self.seek_slider = status.position_secs();
+        // Sync seek sliders from playback positions (not while scrubbing).
+        let mut any_playing = false;
+        for deck_idx in 0..self.deck_count {
+            let deck_id = if deck_idx == 0 { DeckId::A } else { DeckId::B };
+            let status = self.playback.status(deck_id);
+            if status.is_playing() {
+                if !self.scrubbing {
+                    self.decks[deck_idx].seek_slider = status.position_secs();
+                }
+                any_playing = true;
+            }
+        }
+
+        if any_playing {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         } else if self.playlist.tracks.iter().any(|t| {
             matches!(
@@ -642,8 +700,7 @@ impl eframe::App for DjApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let status = self.playback.status();
-
+        // Top bar
         egui::Panel::top("top_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Load Folder").clicked()
@@ -653,11 +710,11 @@ impl eframe::App for DjApp {
                 }
 
                 if ui.button("▶ Play/Pause").clicked() {
-                    self.toggle_playback();
+                    let deck = self.selected_deck;
+                    self.toggle_deck_playback(deck);
                 }
 
                 ui.checkbox(&mut self.autoplay, "Autoplay");
-
                 ui.label(&self.status_message);
 
                 if dev::enabled() {
@@ -670,28 +727,47 @@ impl eframe::App for DjApp {
             });
         });
 
+        // Bottom bar — transport for the selected deck
         egui::Panel::bottom("transport").show(ui, |ui| {
             ui.horizontal(|ui| {
+                let sel = self.selected_deck;
+                let sel_idx = sel as usize;
+                let status = self.playback.status(sel);
                 let duration = status.duration_secs();
+                let position = status.position_secs();
+
                 ui.label(format!(
                     "{} / {}",
-                    format_clock(status.position_secs()),
+                    format_clock(position),
                     format_clock(duration)
                 ));
 
-                let mut seek = self.seek_slider;
-                let response = ui.add(
-                    egui::Slider::new(&mut seek, 0.0..=duration.max(0.001))
+                let mut seek = self.decks[sel_idx].seek_slider;
+                let max_seek = (duration - 0.05).max(0.0);
+                let resp = ui.add(
+                    egui::Slider::new(&mut seek, 0.0..=max_seek.max(0.001))
                         .show_value(false)
                         .trailing_fill(true),
                 );
-                if response.dragged() || response.clicked() {
-                    self.seek_slider = seek;
-                    let _ = self.playback.seek_secs(seek);
+                if resp.dragged() {
+                    self.scrubbing = true;
+                    self.decks[sel_idx].seek_slider = seek;
+                    // Throttle engine seeks — rapid resets of WSOLA/EQ sound like a pause.
+                    let now = ui.input(|i| i.time);
+                    if now - self.scrub_last_seek_at >= 0.05 {
+                        let _ = self.playback.seek_secs(sel, seek);
+                        self.scrub_last_seek_at = now;
+                    }
+                } else if resp.drag_stopped() {
+                    self.scrubbing = false;
+                    self.decks[sel_idx].seek_slider = seek;
+                    let _ = self.playback.seek_secs(sel, seek);
+                } else if resp.clicked() {
+                    self.decks[sel_idx].seek_slider = seek;
+                    let _ = self.playback.seek_secs(sel, seek);
                 }
 
                 ui.separator();
-
                 ui.label("Vol");
                 if ui
                     .add(egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false))
@@ -702,113 +778,57 @@ impl eframe::App for DjApp {
             });
         });
 
+        // Central panel — decks + playlist
         egui::CentralPanel::default().show(ui, |ui| {
-            self.draw_waveform(ui);
-            ui.separator();
+            self.draw_deck_panel(ui, DeckId::A);
 
-            ui.heading("Playlist");
-            ui.label(
-                egui::RichText::new(
-                    "Click = select · Double-click / Enter = play · Backspace = remove from list",
-                )
-                .small()
-                .weak(),
-            );
-            ui.separator();
-
-            if self.playlist.tracks.is_empty() {
-                ui.label("Drop a folder of MP3s here, or use Load Folder.");
-                return;
+            if self.deck_count >= 2 {
+                ui.add_space(4.0);
+                self.draw_deck_panel(ui, DeckId::B);
+                ui.add_space(2.0);
+                if ui
+                    .button("− Remove Deck B")
+                    .on_hover_text("Hide Deck B and stop its playback")
+                    .clicked()
+                {
+                    self.remove_deck_b();
+                }
+            } else {
+                ui.add_space(4.0);
+                if ui
+                    .button("＋ Add Deck B")
+                    .on_hover_text("Enable a second deck for cueing / mixing")
+                    .clicked()
+                {
+                    self.deck_count = 2;
+                    self.status_message =
+                        "Deck B added — double-click loads without auto-play.".to_string();
+                    dev::log("deck_count → 2");
+                }
             }
 
-            let mut pending_select = None;
-            let mut pending_play = None;
-
-            // Reserve fixed widths for meta columns; Title takes the rest (full window).
-            let avail = ui.available_width();
-            let spacing = 12.0;
-            let fixed = 36.0  // #
-                + 160.0 // Artist
-                + 56.0  // Duration
-                + 48.0  // BPM
-                + 80.0  // Key
-                + 64.0  // Camelot
-                + 52.0  // Played
-                + spacing * 7.0;
-            let title_w = (avail - fixed).max(220.0);
-
-            egui::ScrollArea::both()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_min_width(avail);
-                    egui::Grid::new("playlist_grid")
-                        .num_columns(8)
-                        .spacing([spacing, 6.0])
-                        .striped(true)
-                        .min_col_width(36.0)
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new("#").strong());
-                            ui.label(egui::RichText::new("Artist").strong());
-                            ui.label(egui::RichText::new("Title").strong());
-                            ui.label(egui::RichText::new("Duration").strong());
-                            ui.label(egui::RichText::new("BPM").strong());
-                            ui.label(egui::RichText::new("Key").strong());
-                            ui.label(egui::RichText::new("Camelot").strong());
-                            ui.label(egui::RichText::new("Played").strong());
-                            ui.end_row();
-
-                            for index in 0..self.playlist.tracks.len() {
-                                let track = &self.playlist.tracks[index];
-                                ui.label(track.track_number_label());
-                                ui.add(
-                                    egui::Label::new(&track.artist)
-                                        .truncate(),
-                                );
-
-                                let response = self.draw_title_cell(ui, index, title_w);
-                                if response.double_clicked() {
-                                    pending_play = Some(index);
-                                } else if response.clicked() {
-                                    pending_select = Some(index);
-                                }
-
-                                let track = &self.playlist.tracks[index];
-                                ui.label(track.duration_label());
-
-                                let value_color = match &track.analysis {
-                                    AnalysisState::Failed(_) => egui::Color32::RED,
-                                    AnalysisState::Done => egui::Color32::LIGHT_GREEN,
-                                    AnalysisState::Loading | AnalysisState::Analyzing => {
-                                        egui::Color32::YELLOW
-                                    }
-                                    AnalysisState::Pending => egui::Color32::GRAY,
-                                };
-
-                                ui.label(egui::RichText::new(track.bpm_label()).color(value_color));
-                                ui.label(egui::RichText::new(track.key_label()).color(value_color));
-                                ui.label(
-                                    egui::RichText::new(track.camelot_label())
-                                        .color(value_color)
-                                        .strong(),
-                                );
-                                ui.label(if track.played { "✓" } else { "—" });
-                                ui.end_row();
-                            }
-                        });
-                });
-
-            if let Some(index) = pending_play {
-                self.request_play(index);
-            } else if let Some(index) = pending_select {
-                self.select_track(index);
-            }
+            ui.separator();
+            self.draw_playlist(ui);
         });
     }
 }
 
-fn format_clock(secs: f64) -> String {
-    let total = secs.max(0.0).round() as u64;
-    let minutes = total / 60;
-    let seconds = total % 60;
-    format!("{minutes}:{seconds:02}")
+/// Tempo multiplier so `my_bpm * tempo` matches `other_effective` (or ×½ / ×2).
+fn tempo_to_match_bpm(my_bpm: f32, other_effective: f32) -> Option<f32> {
+    const MIN: f32 = 0.5;
+    const MAX: f32 = 1.5;
+    let candidates = [
+        other_effective / my_bpm,
+        (other_effective * 0.5) / my_bpm,
+        (other_effective * 2.0) / my_bpm,
+    ];
+    candidates
+        .into_iter()
+        .filter(|r| (MIN..=MAX).contains(r))
+        .min_by(|a, b| {
+            (a - 1.0)
+                .abs()
+                .partial_cmp(&(b - 1.0).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
 }

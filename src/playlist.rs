@@ -199,6 +199,16 @@ impl Playlist {
             None
         }
     }
+
+    /// Move the track at `from` to position `to`. No-op if indices are equal or out of bounds.
+    pub fn reorder(&mut self, from: usize, to: usize) {
+        let n = self.tracks.len();
+        if from == to || from >= n || to >= n {
+            return;
+        }
+        let entry = self.tracks.remove(from);
+        self.tracks.insert(to, entry);
+    }
 }
 
 fn format_duration(secs: f64) -> String {
