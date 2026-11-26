@@ -13,9 +13,9 @@
 **Stack** · Rust, egui/eframe (immediate-mode GUI), cpal (audio out), symphonia (MP3 decode), rustfft (Qinip's own tempo + key detection), souvlaki (OS media controls), id3 (tag read/write), egui_kittest (headless UI tests).
 **Status** · 🟢 v1.1.0 is public since 2026-11-20: the repo is public and every `releases/latest/download/` link redirects to its asset. `master` = v1.1.0 + an unreleased output-device fix + the `rune-ui/` 2.0 work (own workspace; the shipped app is untouched by it). Next: the Instagram post (p16), a human click-through of Qinip Rune (p21). Still unverified by a human: the Windows installer on a real PC, media keys in the bundle.
 **Repo** · git@github.com:Hersh3yy/qinip.git · working on `feat/2.0-rune`, fast-forwarded into `master` on 2026-11-20 and kept as the working branch (merge to `master` only when sure; releases only via `release.sh` / the Cut release button). Released: 1.1.0; `Cargo.toml` stays 1.1.0 until the next cut.
-**Hosting** · Desktop app. Distributed as GitHub Releases (`Qinip.app` zip for macOS arm64, `Qinip.exe` zip for Windows x64).
+**Hosting** · Desktop app. Files on GitHub Releases (dmg + zip for macOS arm64, installer + zip for Windows x64). Download page: https://hersh3yy.github.io/qinip/ (GitHub Pages from `site/`, deployed by `pages.yml` on pushes to `master`).
 **ClickUp** · not linked
-**Last assessed** · 2026-11-20
+**Last assessed** · 2026-11-26
 
 ---
 
@@ -181,6 +181,8 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 - [x] Rune: Liquid Metal and Disco Ball skins (rune-fx compositor in `rune-ui/src/gfx.rs`), every header sortable, 40 pt top bar, the EQ as a mixer channel strip beside the waveform (HI→LOW, 0 dB detent, bipolar arcs, dB readouts). Verified by headless snapshots only. <!-- id:p20 cu:123kjkdqv06 -->
 - [ ] Click through Qinip Rune by hand: header sort on all seven columns both ways, knob drag and reset, the two skins on each palette, the context menu. Then decide what 1.2 ships and what waits for 2.0. <!-- id:p21 cu:123kjkdqv07 -->
 - [x] `feat/2.0-rune` fast-forwarded into `master` (2026-11-20); the Rune work ships nothing until a release is cut. <!-- id:p22 cu:123kjkdqv08 -->
+- [x] Download page like tolaria.md/download: `site/index.html` on GitHub Pages (OS detection, one big button, chips for every file, checksums, release history, the unsigned-app steps; version and sizes from the Releases API). <!-- id:p23 cu:123kjkdr5mh -->
+- [ ] Point a nicer address at the download page (`qinip.hiren.ninja` CNAME in repo Settings → Pages, DNS at the registrar) and link it from hiren.ninja. <!-- id:p24 cu:123kjkdr5mj -->
 
 - [ ] Verify system play/pause in the packaged `Qinip.app` (media keys, Control Center, Bluetooth headphone button). If it fails there too, dig into souvlaki registration. <!-- id:n1 cu:123kjkdmpx9 -->
 - [x] Multi-select + batch delete (Shift/Cmd click, Cmd+A, Esc, Backspace removes the set high→low). <!-- id:n2 cu:123kjkdmpxa -->
@@ -233,6 +235,9 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 ## Diary
 
 <!-- Newest first. One entry per working session. Terse, factual, honest. Append only. -->
+
+### 2026-11-26 — download page
+- Hiren wanted a page like tolaria.md/download. Built `site/index.html` (no framework: one HTML file, dark/light, detects Mac/Windows and shows one button, chips for all four files + checksums + release history, the Open Anyway / SmartScreen steps folded in, version/date/sizes fetched from the Releases API with a static fallback). GitHub Pages enabled with Actions as source; `pages.yml` deploys `site/` on pushes to `master`; first deploy green in 19 s. URL: https://hersh3yy.github.io/qinip/. README's Download section links it.
 
 ### 2026-11-20 — repo public; output-device fix; Rune skins, sorting, mixer strip
 - Hiren approved the three open decisions in one message. Repo made public (`gh repo edit --visibility public`) after a key scan over all history (clean; the ZHU MP3 stays by his decision). The dmg download link 302s to the v1.1.0 asset. p14 done, p16 (post) unblocked.
