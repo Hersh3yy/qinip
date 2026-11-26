@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Qinip</title>
+<meta name="description" content="Download Qinip, the free MP3 pack-audition player for DJs, for macOS (Apple Silicon) or Windows.">
+<link rel="icon" href="qinip-fruit.png">
+<meta property="og:title" content="Download Qinip">
+<meta property="og:description" content="Free MP3 pack-audition player for DJs. macOS and Windows.">
+<meta property="og:image" content="qinip-screenshot.png">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f5f2;
+    --card: #ffffff;
+    --text: #1b1b1f;
+    --muted: #65656e;
+    --line: #e4e3df;
+    --chip: #eef0f4;
+    --chip-hover: #e3e6ec;
+    --accent: #e8961e;
+    --accent-text: #1b1b1f;
+    --note: #f7f3ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416;
+      --card: #1e1e22;
+      --text: #ededf0;
+      --muted: #9a9aa3;
+      --line: #2c2c33;
+      --chip: #2a2a31;
+      --chip-hover: #35353d;
+      --accent: #f2a632;
+      --accent-text: #15150f;
+      --note: #232329;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 32px 16px;
+  }
+  main {
+    width: 100%;
+    max-width: 560px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 28px 28px 22px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .12);
+  }
+  header { display: flex; align-items: center; gap: 16px; }
+  header img { width: 64px; height: 64px; border-radius: 14px; }
+  h1 { margin: 0; font-size: 26px; line-height: 1.15; }
+  .tagline { margin: 4px 0 0; color: var(--muted); }
+  .version { margin: 18px 0 6px; color: var(--muted); font-size: 14px; }
+  .detected { margin: 0 0 14px; }
+  .primary {
+    display: flex; flex-direction: column; gap: 10px; margin: 0 0 14px;
+  }
+  .btn {
+    display: block;
+    text-align: center;
+    text-decoration: none;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 700;
+    font-size: 17px;
+    padding: 13px 18px;
+    border-radius: 10px;
+  }
+  .btn:hover { filter: brightness(1.06); }
+  .btn small { display: block; font-weight: 500; font-size: 13px; opacity: .8; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+  .chip {
+    text-decoration: none;
+    color: var(--text);
+    background: var(--chip);
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .chip:hover { background: var(--chip-hover); }
+  .chip span { color: var(--muted); font-weight: 500; }
+  .note {
+    background: var(--note);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .note p { margin: 0 0 8px; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details ol { margin: 6px 0 4px; padding-left: 20px; }
+  details li { margin: 3px 0; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 12px; }
+  footer { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  footer a { color: inherit; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="qinip-fruit.png" alt="" width="64" height="64">
+    <div>
+      <h1>Download Qinip</h1>
+      <p class="tagline">Free MP3 pack-audition player for DJs. macOS and Windows.</p>
+    </div>
+  </header>
+
+  <p class="version" id="version">Latest version: 1.1.0</p>
+  <p class="detected" id="detected">Pick your platform below.</p>
+
+  <div class="primary" id="primary">
+    <a class="btn" id="btn-mac" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-macos-arm64.dmg">
+      Download Qinip for macOS
+      <small>Apple Silicon · .dmg · macOS 11 or newer</small>
+    </a>
+    <a class="btn" id="btn-win" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-setup-x64.exe">
+      Download Qinip for Windows
+      <small>Installer · .exe · Windows 10 or newer, 64-bit</small>
+    </a>
+  </div>
+
+  <div class="chips">
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-macos-arm64.dmg">macOS .dmg <span data-size="qinip-macos-arm64.dmg"></span></a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-macos-arm64.zip">macOS .zip <span data-size="qinip-macos-arm64.zip"></span></a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-setup-x64.exe">Windows installer <span data-size="qinip-setup-x64.exe"></span></a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-windows-x64.zip">Windows portable .zip <span data-size="qinip-windows-x64.zip"></span></a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/SHA256SUMS.txt">Checksums</a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases">Release history</a>
+  </div>
+
+  <div class="note">
+    <p>Qinip is free and not signed with a paid developer certificate, so both systems warn once: that is "unknown developer", not "dangerous". One time only:</p>
+    <details id="help-mac">
+      <summary>macOS: "Qinip can't be checked for malicious software"</summary>
+      <ol>
+        <li>Open the <code>.dmg</code>, drag <strong>Qinip</strong> onto <strong>Applications</strong>.</li>
+        <li>Open Qinip from Applications; when macOS blocks it, click <strong>Done</strong>.</li>
+        <li><strong>System Settings → Privacy &amp; Security</strong>, scroll to <em>"Qinip" was blocked</em>, click <strong>Open Anyway</strong>, confirm, then <strong>Open</strong>.</li>
+      </ol>
+      <p>Intel Macs are not supported yet.</p>
+    </details>
+    <details id="help-win">
+      <summary>Windows: "Windows protected your PC"</summary>
+      <ol>
+        <li>If the browser offers to delete the download, choose <strong>Keep</strong> (Edge: <strong>… → Keep → Keep anyway</strong>).</li>
+        <li>Run <code>qinip-setup-x64.exe</code>. On the SmartScreen box click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+        <li>Install for your user (no administrator password). Qinip lands in the Start menu; uninstall from <strong>Settings → Apps</strong>.</li>
+      </ol>
+    </details>
+  </div>
+
+  <hr>
+  <footer>
+    <span>GPL-3.0-or-later</span>
+    <a href="https://github.com/Hersh3yy/qinip">Source and manual on GitHub</a>
+    <a href="https://github.com/Hersh3yy/qinip/issues">Report a problem</a>
+  </footer>
+</main>
+
+<script>
+  (function () {
+    var ua = navigator.userAgent || "";
+    var platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+    var isPhone = /iPhone|iPad|iPod|Android/i.test(ua);
+    var isMac = /Mac/i.test(platform) && !isPhone;
+    var isWin = /Win/i.test(platform) && !isPhone;
+    var detected = document.getElementById("detected");
+    var mac = document.getElementById("btn-mac");
+    var win = document.getElementById("btn-win");
+
+    if (isMac) {
+      win.classList.add("hidden");
+      detected.textContent = "Looks like you are on a Mac. Other platforms are below the button.";
+      document.getElementById("help-mac").open = true;
+    } else if (isWin) {
+      mac.classList.add("hidden");
+      detected.textContent = "Looks like you are on Windows. Other platforms are below the button.";
+      document.getElementById("help-win").open = true;
+    } else if (isPhone) {
+      detected.textContent = "Qinip is a desktop app. Open this page on your Mac or Windows PC.";
+    }
+
+    // Version, date and file sizes from the latest GitHub release; the links above work without it.
+    fetch("https://api.github.com/repos/Hersh3yy/qinip/releases/latest")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (rel) {
+        if (!rel) return;
+        var tag = (rel.tag_name || "").replace(/^v/, "");
+        var date = rel.published_at ? new Date(rel.published_at) : null;
+        var when = date ? date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : "";
+        if (tag) document.getElementById("version").textContent = "Latest version: " + tag + (when ? " · " + when : "");
+        (rel.assets || []).forEach(function (a) {
+          var el = document.querySelector('[data-size="' + a.name + '"]');
+          if (el && a.size) el.textContent = "· " + (a.size / 1048576).toFixed(1) + " MB";
+        });
+      })
+      .catch(function () {});
+  })();
+</script>
+</body>
+</html>

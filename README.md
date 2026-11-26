@@ -33,7 +33,7 @@ Same idea here: load a bunch of songs, crack one open, see the waveform inside. 
 
 ## Download and install
 
-Get the latest version from **[GitHub Releases](https://github.com/Hersh3yy/qinip/releases/latest)**. Pick your file:
+**Download page: [hersh3yy.github.io/qinip](https://hersh3yy.github.io/qinip/)** (picks your platform). The files themselves live on **[GitHub Releases](https://github.com/Hersh3yy/qinip/releases/latest)**:
 
 | Platform | File |
 |----------|------|
