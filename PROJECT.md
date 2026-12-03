@@ -185,7 +185,7 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 - [ ] Point a nicer address at the download page (`qinip.hiren.ninja` CNAME in repo Settings → Pages, DNS at the registrar) and link it from hiren.ninja. <!-- id:p24 cu:123kjkdr5mj -->
   Repo side done (2026-12-03): Pages deploys from Actions, so no CNAME file; the custom domain is a Settings field (noted in `pages.yml`). Left, Hiren's clicks: verify `hiren.ninja` under account Settings → Pages (TXT at Porkbun), CNAME `qinip` → `hersh3yy.github.io` at Porkbun, repo Settings → Pages → Custom domain `qinip.hiren.ninja`, then Enforce HTTPS. Then switch the README link.
 - [x] Install steps for macOS and Windows in the README and on the download page: download, first-launch warning, where the app lands, update, uninstall incl. the settings folder; Windows marked beta. Not pushed yet. <!-- id:p25 -->
-- [ ] Decide Linux: (a) AppImage from a CI job (ALSA, D-Bus/MPRIS, portal; about one session plus a tester), (b) "build from source, untested" text, or (c) "no Linux version yet". Hiren's call; options in the 2026-12-03 diary. <!-- id:p26 -->
+- [x] Decide Linux: Hiren picked "build from source, untested" (2026-12-03). README `### Linux` and the page's Linux box give Rust + `libasound2-dev libdbus-1-dev` + `cargo run --release`; the page opens that box on Linux. A real build (AppImage from a `ubuntu-22.04` CI job) stays possible later. <!-- id:p26 -->
 
 - [ ] Verify system play/pause in the packaged `Qinip.app` (media keys, Control Center, Bluetooth headphone button). If it fails there too, dig into souvlaki registration. <!-- id:n1 cu:123kjkdmpx9 -->
 - [x] Multi-select + batch delete (Shift/Cmd click, Cmd+A, Esc, Backspace removes the set high→low). <!-- id:n2 cu:123kjkdmpxa -->
@@ -244,6 +244,7 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 ### 2026-12-03 — install instructions (sprint track F)
 - Fast-forwarded `master` (15 commits from the other laptop). README "Download and install" and `site/index.html` now carry full macOS and Windows steps: where the app lands, the first-launch warning, update, uninstall with the settings folder (`~/Library/Application Support/Qinip`, `%APPDATA%\Qinip`), the installer's for-me-only choice; Windows marked beta (p12). Checked against the v1.1.0 release: CI log shows the Mac build was not signed or notarised (signing steps skipped), asset names match, every link on the page resolves. Page read at desktop and phone width in the browser pane.
 - p24: repo side done, Hiren's clicks listed on the roadmap line. p26 (Linux) waits for Hiren: what a build takes = ALSA via cpal, D-Bus/MPRIS via souvlaki (or its zbus feature), xdg portal via rfd, a `ubuntu-22.04` job in `release.yml`, AppImage as the package; fallback = "build from source, untested" text.
+- Hiren picked build-from-source for Linux (p26): steps added to README and page, marked untested; the page detects Linux and opens them.
 - Not pushed: pushing `master` redeploys the page. Not verified on real machines: the Windows installer flow and macOS dialog wording per version.
 
 ### 2026-11-26 — download page
