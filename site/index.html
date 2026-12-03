@@ -103,6 +103,8 @@
   summary { cursor: pointer; font-weight: 600; }
   details ol { margin: 6px 0 4px; padding-left: 20px; }
   details li { margin: 3px 0; }
+  details p { margin: 6px 0; }
+  .note a { color: inherit; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 12px; }
   footer { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; }
   footer a { color: inherit; }
@@ -129,15 +131,15 @@
     </a>
     <a class="btn" id="btn-win" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-setup-x64.exe">
       Download Qinip for Windows
-      <small>Installer · .exe · Windows 10 or newer, 64-bit</small>
+      <small>Beta · installer · .exe · Windows 10 or newer, 64-bit</small>
     </a>
   </div>
 
   <div class="chips">
     <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-macos-arm64.dmg">macOS .dmg <span data-size="qinip-macos-arm64.dmg"></span></a>
     <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-macos-arm64.zip">macOS .zip <span data-size="qinip-macos-arm64.zip"></span></a>
-    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-setup-x64.exe">Windows installer <span data-size="qinip-setup-x64.exe"></span></a>
-    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-windows-x64.zip">Windows portable .zip <span data-size="qinip-windows-x64.zip"></span></a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-setup-x64.exe">Windows installer (beta) <span data-size="qinip-setup-x64.exe"></span></a>
+    <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/qinip-windows-x64.zip">Windows portable .zip (beta) <span data-size="qinip-windows-x64.zip"></span></a>
     <a class="chip" href="https://github.com/Hersh3yy/qinip/releases/latest/download/SHA256SUMS.txt">Checksums</a>
     <a class="chip" href="https://github.com/Hersh3yy/qinip/releases">Release history</a>
   </div>
@@ -145,27 +147,35 @@
   <div class="note">
     <p>Qinip is free and not signed with a paid developer certificate, so both systems warn once: that is "unknown developer", not "dangerous". One time only:</p>
     <details id="help-mac">
-      <summary>macOS: "Qinip can't be checked for malicious software"</summary>
+      <summary>macOS: install, and "can't check it for malware"</summary>
       <ol>
-        <li>Open the <code>.dmg</code>, drag <strong>Qinip</strong> onto <strong>Applications</strong>.</li>
-        <li>Open Qinip from Applications; when macOS blocks it, click <strong>Done</strong>.</li>
-        <li><strong>System Settings → Privacy &amp; Security</strong>, scroll to <em>"Qinip" was blocked</em>, click <strong>Open Anyway</strong>, confirm, then <strong>Open</strong>.</li>
+        <li>Open the <code>.dmg</code> and drag <strong>Qinip</strong> onto <strong>Applications</strong>. That is where it lives.</li>
+        <li>Open Qinip from Applications. macOS says it can't check it for malware; click <strong>Done</strong> (or <strong>OK</strong>).</li>
+        <li>Open <strong>System Settings → Privacy &amp; Security</strong> (macOS 12 or older: <strong>System Preferences → Security &amp; Privacy → General</strong>).</li>
+        <li>Scroll to <em>"Qinip" was blocked</em>, click <strong>Open Anyway</strong>, confirm with your password or Touch ID, then <strong>Open</strong>. The button shows for about an hour after the block; if it is gone, open Qinip once more.</li>
       </ol>
-      <p>Intel Macs are not supported yet.</p>
+      <p><strong>Update:</strong> quit Qinip, drag the new version onto Applications, choose <strong>Replace</strong>. macOS may ask once more; same steps.</p>
+      <p><strong>Uninstall:</strong> drag Qinip from Applications to the Trash. Settings stay in <code>~/Library/Application Support/Qinip</code>; delete that folder too for a clean slate.</p>
+      <p>Apple Silicon (M1 or newer) only. Intel Macs are not supported yet.</p>
     </details>
     <details id="help-win">
-      <summary>Windows: "Windows protected your PC"</summary>
+      <summary>Windows (beta): install, and "Windows protected your PC"</summary>
+      <p><strong>Beta:</strong> nobody has run 1.1.0 on a real Windows PC from start to finish yet. If something breaks, please <a href="https://github.com/Hersh3yy/qinip/issues">tell us</a>.</p>
       <ol>
         <li>If the browser offers to delete the download, choose <strong>Keep</strong> (Edge: <strong>… → Keep → Keep anyway</strong>).</li>
-        <li>Run <code>qinip-setup-x64.exe</code>. On the SmartScreen box click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
-        <li>Install for your user (no administrator password). Qinip lands in the Start menu; uninstall from <strong>Settings → Apps</strong>.</li>
+        <li>Run <code>qinip-setup-x64.exe</code>. On the blue SmartScreen box click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+        <li>Choose <strong>Install for me only</strong> (no administrator password), keep the default folder, click <strong>Install</strong>, then <strong>Finish</strong>. Qinip is now in the Start menu.</li>
       </ol>
+      <p><strong>Update:</strong> quit Qinip and run the new installer; it keeps your settings.</p>
+      <p><strong>Uninstall:</strong> open <strong>Settings → Apps → Installed apps → Qinip → Uninstall</strong>. Settings stay in <code>%APPDATA%\Qinip</code>; delete that folder too for a clean slate.</p>
+      <p><strong>No installer?</strong> Unzip the portable <code>.zip</code> anywhere (a USB stick works) and run <code>Qinip.exe</code>. Same SmartScreen step. Delete the folder to remove it.</p>
     </details>
   </div>
 
   <hr>
   <footer>
     <span>GPL-3.0-or-later</span>
+    <a href="https://github.com/Hersh3yy/qinip#download-and-install">Full install guide</a>
     <a href="https://github.com/Hersh3yy/qinip">Source and manual on GitHub</a>
     <a href="https://github.com/Hersh3yy/qinip/issues">Report a problem</a>
   </footer>
