@@ -105,6 +105,7 @@
   details li { margin: 3px 0; }
   details p { margin: 6px 0; }
   .note a { color: inherit; }
+  details code { overflow-wrap: anywhere; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 12px; }
   footer { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; }
   footer a { color: inherit; }
@@ -170,6 +171,12 @@
       <p><strong>Uninstall:</strong> open <strong>Settings → Apps → Installed apps → Qinip → Uninstall</strong>. Settings stay in <code>%APPDATA%\Qinip</code>; delete that folder too for a clean slate.</p>
       <p><strong>No installer?</strong> Unzip the portable <code>.zip</code> anywhere (a USB stick works) and run <code>Qinip.exe</code>. Same SmartScreen step. Delete the folder to remove it.</p>
     </details>
+    <details id="help-linux">
+      <summary>Linux: no download yet</summary>
+      <p>Qinip may build on Linux, but nobody has tried it. To try: install <a href="https://rustup.rs">Rust</a> and the sound and D-Bus development packages (Ubuntu/Debian: <code>sudo apt install build-essential libasound2-dev libdbus-1-dev</code>), then run:</p>
+      <p><code>git clone https://github.com/Hersh3yy/qinip</code><br><code>cd qinip</code><br><code>cargo run --release</code></p>
+      <p>Please <a href="https://github.com/Hersh3yy/qinip/issues">tell us</a> how it went.</p>
+    </details>
   </div>
 
   <hr>
@@ -188,6 +195,7 @@
     var isPhone = /iPhone|iPad|iPod|Android/i.test(ua);
     var isMac = /Mac/i.test(platform) && !isPhone;
     var isWin = /Win/i.test(platform) && !isPhone;
+    var isLinux = /Linux/i.test(platform) && !isPhone;
     var detected = document.getElementById("detected");
     var mac = document.getElementById("btn-mac");
     var win = document.getElementById("btn-win");
@@ -200,6 +208,9 @@
       mac.classList.add("hidden");
       detected.textContent = "Looks like you are on Windows. Other platforms are below the button.";
       document.getElementById("help-win").open = true;
+    } else if (isLinux) {
+      detected.textContent = "Looks like you are on Linux. There is no ready-made download yet; see Linux below.";
+      document.getElementById("help-linux").open = true;
     } else if (isPhone) {
       detected.textContent = "Qinip is a desktop app. Open this page on your Mac or Windows PC.";
     }

@@ -40,7 +40,7 @@ Same idea here: load a bunch of songs, crack one open, see the waveform inside. 
 | **macOS** (Apple Silicon, M1 or newer, macOS 11 or newer) | `qinip-macos-arm64.dmg` (or `qinip-macos-arm64.zip`: the same app without the disk image) |
 | **Windows** (64-bit, Windows 10 or newer), **beta** | `qinip-setup-x64.exe` (installer) or `qinip-windows-x64.zip` (portable) |
 
-Intel Macs are not supported yet.
+Intel Macs are not supported yet. Linux: no ready-made download, see [Linux](#linux).
 
 **Windows is beta.** The Windows files come out of the same release build as the Mac ones, but nobody has run 1.1.0 on a real Windows PC from start to finish yet. If something goes wrong, please [report it](https://github.com/Hersh3yy/qinip/issues).
 
@@ -82,6 +82,25 @@ Qinip is now in the **Start menu**. Installed for you only, its files are in `C:
 2. Open the folder and double-click `Qinip.exe`. Same blue box as above: **More info**, then **Run anyway**.
 
 Nothing is installed and there is no Start menu entry. **Update:** replace the folder with the new one. **Remove:** delete the folder, and `%APPDATA%\Qinip` if you want the settings gone too.
+
+### Linux
+
+No ready-made download yet. Qinip may build on Linux, but nobody has tried it. To try:
+
+1. Install [Rust](https://rustup.rs).
+2. Install the sound and D-Bus development packages. On Ubuntu or Debian:
+
+   ```bash
+   sudo apt install build-essential libasound2-dev libdbus-1-dev
+   ```
+
+3. Get the code and run it:
+
+   ```bash
+   git clone https://github.com/Hersh3yy/qinip && cd qinip && cargo run --release
+   ```
+
+Please [tell us](https://github.com/Hersh3yy/qinip/issues) how it went, good or bad.
 
 ### Checking a download
 
