@@ -33,34 +33,55 @@ Same idea here: load a bunch of songs, crack one open, see the waveform inside. 
 
 ## Download and install
 
-**Download page: [hersh3yy.github.io/qinip](https://hersh3yy.github.io/qinip/)** (picks your platform). The files themselves live on **[GitHub Releases](https://github.com/Hersh3yy/qinip/releases/latest)**:
+**Download page: [hersh3yy.github.io/qinip](https://hersh3yy.github.io/qinip/)** (it picks your platform). The files themselves live on **[GitHub Releases](https://github.com/Hersh3yy/qinip/releases/latest)**:
 
 | Platform | File |
 |----------|------|
-| **macOS** (Apple Silicon, macOS 11 or newer) | `qinip-macos-arm64.dmg` |
-| **Windows** (64-bit, Windows 10 or newer) | `qinip-setup-x64.exe` (installer) or `qinip-windows-x64.zip` (portable) |
+| **macOS** (Apple Silicon, M1 or newer, macOS 11 or newer) | `qinip-macos-arm64.dmg` (or `qinip-macos-arm64.zip`: the same app without the disk image) |
+| **Windows** (64-bit, Windows 10 or newer), **beta** | `qinip-setup-x64.exe` (installer) or `qinip-windows-x64.zip` (portable) |
 
-Qinip is free and not signed with a paid developer certificate, so both systems show a warning the first time. That is them saying "we don't know this developer", not "this is dangerous". The steps below get you past it once.
+Intel Macs are not supported yet.
+
+**Windows is beta.** The Windows files come out of the same release build as the Mac ones, but nobody has run 1.1.0 on a real Windows PC from start to finish yet. If something goes wrong, please [report it](https://github.com/Hersh3yy/qinip/issues).
+
+**Why the warning.** Qinip is free and not signed with a paid developer certificate, so macOS and Windows both warn the first time you open it. That means "we don't know this developer", not "this is dangerous". The steps below get you past it once. Want to be sure the file is the real one? See [Checking a download](#checking-a-download).
 
 ### macOS
 
-1. Open the `.dmg` and drag **Qinip** onto the **Applications** folder shown next to it.
-2. Open Qinip from Applications. macOS says it can't check it for malicious software. Click **Done**.
-3. Open **System Settings → Privacy & Security**, scroll down to the line *"Qinip" was blocked*, click **Open Anyway**, confirm with your password or Touch ID, then **Open**.
+1. Download `qinip-macos-arm64.dmg` and double-click it. A window opens with **Qinip** and an **Applications** folder.
+2. Drag **Qinip** onto **Applications**. That is where the app lives from now on. You can eject the disk image afterwards (the eject button next to *Qinip* in the Finder sidebar).
+3. Open Qinip from Applications, or with Spotlight (⌘ Space, type *Qinip*).
 
-From then on Qinip opens normally. **Update:** drag the new version over the old one. **Uninstall:** drag Qinip from Applications to the Trash.
+**The first time**, macOS says it can't check Qinip for malware (the exact words differ per macOS version) and only offers **Done** (or **OK**) and **Move to Trash**. Choose **Done**, then:
 
-### Windows (installer)
+4. Open **System Settings → Privacy & Security**. On macOS 12 or older: **System Preferences → Security & Privacy → General**.
+5. Scroll down to *"Qinip" was blocked* and click **Open Anyway**. The button only shows for about an hour after macOS blocked Qinip; if it is gone, open Qinip once more first.
+6. Confirm with your password or Touch ID, then click **Open**.
 
-1. Download `qinip-setup-x64.exe`. Your browser may say the file "isn't commonly downloaded" and offer to delete it: choose **Keep** (in Edge: the `…` menu on the download → **Keep** → **Keep anyway**).
-2. Double-click the file. SmartScreen shows *Windows protected your PC*. Click **More info**, then **Run anyway**.
-3. The installer asks where to put Qinip (the default is fine; it installs for your user only, no administrator password needed) and whether you want a desktop icon. Click **Install**, then **Finish**. Qinip starts.
+From then on Qinip opens normally. The same steps are in the file *If macOS blocks Qinip.txt* inside the disk image.
 
-Afterwards Qinip is in the **Start menu** like any other app. **Update:** run the new installer; it replaces the old version in place and keeps your settings. **Uninstall:** **Settings → Apps → Installed apps → Qinip → Uninstall**.
+**Update:** quit Qinip, download the new `.dmg`, drag Qinip onto Applications again and choose **Replace**. Your settings stay. macOS may block the new version once; the same Open Anyway steps fix it.
 
-### Windows (portable)
+**Uninstall:** quit Qinip and drag it from Applications to the Trash. Your settings and Qinip's rekordbox playlists stay in `~/Library/Application Support/Qinip`; delete that folder too if you want nothing left (Finder → **Go → Go to Folder…**, paste the path).
 
-Unzip `qinip-windows-x64.zip` anywhere (a USB stick works) and run `Qinip.exe`. Same SmartScreen step as above. Nothing is installed; delete the folder to remove it.
+### Windows, with the installer (beta)
+
+1. Download `qinip-setup-x64.exe`. If your browser says the file "isn't commonly downloaded" and offers to delete it, choose **Keep** (in Edge: the `…` next to the download → **Keep**, then **Keep anyway**).
+2. Double-click the file. A blue box says *Windows protected your PC*. Click **More info**, then **Run anyway**.
+3. Setup asks whether to install **for me only** (pick this one: no administrator password needed) or for all users. Then it asks where to put Qinip (the default is fine) and whether you want a desktop icon. Click **Install**, then **Finish**. Qinip starts.
+
+Qinip is now in the **Start menu**. Installed for you only, its files are in `C:\Users\<you>\AppData\Local\Programs\Qinip`; for all users, in `C:\Program Files\Qinip`.
+
+**Update:** quit Qinip and run the new installer. It replaces the old version in place and keeps your settings.
+
+**Uninstall:** **Settings → Apps → Installed apps → Qinip → Uninstall** (Windows 10: **Settings → Apps → Apps & features**). Your settings and Qinip's rekordbox playlists stay in `%APPDATA%\Qinip`; delete that folder too if you want nothing left (paste `%APPDATA%` into the Explorer address bar to get there).
+
+### Windows, portable (beta)
+
+1. Download `qinip-windows-x64.zip`, right-click it → **Extract All…** and pick a folder (a USB stick works).
+2. Open the folder and double-click `Qinip.exe`. Same blue box as above: **More info**, then **Run anyway**.
+
+Nothing is installed and there is no Start menu entry. **Update:** replace the folder with the new one. **Remove:** delete the folder, and `%APPDATA%\Qinip` if you want the settings gone too.
 
 ### Checking a download
 
