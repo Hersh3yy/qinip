@@ -234,12 +234,18 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 - [x] Rekordbox bridge via rekordbox XML, the import format Pioneer documents and Rekordbox 6/7 read. Qinip keeps its own playlists and writes them to one XML file; right-click → "Add to Rekordbox playlist ▸ <name> / New…". One-time Rekordbox setup (Preferences > Advanced > Database > rekordbox xml; show "rekordbox xml" in the tree), then refresh + Import in Rekordbox. Not writing Rekordbox's own `master.db` (encrypted, undocumented, can corrupt the library). Check against Hiren's Rekordbox version first. <!-- id:f9 cu:123kjkdpum2 -->
 - [x] Revisit Rune for 2.0: decided 2026-11-20, 2.0 continues on Rune now (`feat/2.0-rune`); the kit's table sorts, the knobs are hand-drawn. Porting list is in `rune-ui/README.md` ("Not ported"). <!-- id:f10 cu:123kjkdqv09 -->
 - [ ] Velopack auto-update (replaces the p6 banner with in-app updates). <!-- id:f8 cu:123kjkdmpy9 -->
+- [ ] Publication: tell people Qinip exists (the post p16, DJ forums, a launch). Hiren's item for a later sprint. <!-- id:f11 -->
+- [ ] Distribution: beyond GitHub Releases (Homebrew cask, winget, maybe a Mac App Store look; a Linux package if asked). Hiren's item for a later sprint. <!-- id:f12 -->
+- [ ] Funding or premium features: donations and/or paid extras, and what stays free. Hiren's item for a later sprint. <!-- id:f13 -->
 
 ---
 
 ## Diary
 
 <!-- Newest first. One entry per working session. Terse, factual, honest. Append only. -->
+
+### 2026-12-04 — release check
+- Checked: release files match `SHA256SUMS.txt` and GitHub's digests; repo has no signing secrets (1.1.0 Mac build ad-hoc, not notarised; Windows unsigned); Pages has no custom domain yet and `qinip.hiren.ninja` has no DNS record. Publication, distribution and funding/premium added as f11–f13 (later).
 
 ### 2026-12-03 — install instructions (sprint track F)
 - Fast-forwarded `master` (15 commits from the other laptop). README "Download and install" and `site/index.html` now carry full macOS and Windows steps: where the app lands, the first-launch warning, update, uninstall with the settings folder (`~/Library/Application Support/Qinip`, `%APPDATA%\Qinip`), the installer's for-me-only choice; Windows marked beta (p12). Checked against the v1.1.0 release: CI log shows the Mac build was not signed or notarised (signing steps skipped), asset names match, every link on the page resolves. Page read at desktop and phone width in the browser pane.
