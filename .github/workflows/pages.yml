@@ -1,5 +1,8 @@
 # Publishes `site/` (the download page) to GitHub Pages on every push to master that touches it.
 # Pages must be set to "GitHub Actions" as the source (repo Settings → Pages), done once.
+# Custom domain (qinip.hiren.ninja, roadmap p24): set it in repo Settings → Pages →
+# Custom domain, plus a CNAME record qinip → hersh3yy.github.io at the DNS host.
+# No CNAME file in site/: GitHub ignores it when Pages deploys from Actions.
 name: Pages
 
 on:
