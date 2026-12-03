@@ -183,6 +183,9 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 - [x] `feat/2.0-rune` fast-forwarded into `master` (2026-11-20); the Rune work ships nothing until a release is cut. <!-- id:p22 cu:123kjkdqv08 -->
 - [x] Download page like tolaria.md/download: `site/index.html` on GitHub Pages (OS detection, one big button, chips for every file, checksums, release history, the unsigned-app steps; version and sizes from the Releases API). <!-- id:p23 cu:123kjkdr5mh -->
 - [ ] Point a nicer address at the download page (`qinip.hiren.ninja` CNAME in repo Settings → Pages, DNS at the registrar) and link it from hiren.ninja. <!-- id:p24 cu:123kjkdr5mj -->
+  Repo side done (2026-12-03): Pages deploys from Actions, so no CNAME file; the custom domain is a Settings field (noted in `pages.yml`). Left, Hiren's clicks: verify `hiren.ninja` under account Settings → Pages (TXT at Porkbun), CNAME `qinip` → `hersh3yy.github.io` at Porkbun, repo Settings → Pages → Custom domain `qinip.hiren.ninja`, then Enforce HTTPS. Then switch the README link.
+- [x] Install steps for macOS and Windows in the README and on the download page: download, first-launch warning, where the app lands, update, uninstall incl. the settings folder; Windows marked beta. Not pushed yet. <!-- id:p25 -->
+- [ ] Decide Linux: (a) AppImage from a CI job (ALSA, D-Bus/MPRIS, portal; about one session plus a tester), (b) "build from source, untested" text, or (c) "no Linux version yet". Hiren's call; options in the 2026-12-03 diary. <!-- id:p26 -->
 
 - [ ] Verify system play/pause in the packaged `Qinip.app` (media keys, Control Center, Bluetooth headphone button). If it fails there too, dig into souvlaki registration. <!-- id:n1 cu:123kjkdmpx9 -->
 - [x] Multi-select + batch delete (Shift/Cmd click, Cmd+A, Esc, Backspace removes the set high→low). <!-- id:n2 cu:123kjkdmpxa -->
@@ -198,6 +201,7 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 - [ ] `TrackId` identity for `playing_track` / `confirm_delete`; delete the index-shifting code. <!-- id:r6 cu:123kjkdmpxn -->
 - [ ] Unit tests for `remove_from_playlist`, `compare_tracks`, `resample_interleaved` (tempo, keys, tags, EQ and the UI now have tests). <!-- id:r7 cu:123kjkdmpxp -->
 - [ ] A human runs the Windows 1.1.0 zip: launch, play, media keys, themes. Until then the download page calls Windows "beta". <!-- id:p12 cu:123kjkdqc98 -->
+  README and download page say "beta" since 2026-12-03. Also check while there: the installer's "for me only" box, the Edge "Keep anyway" path, and that settings land in `%APPDATA%\Qinip\data`.
 - [ ] Decide the licence: aubio (the GPL reason) is gone, so MIT/Apache is possible. Hiren's call; GPL stays until then. <!-- id:p13 cu:123kjkdqc99 -->
 - [x] GPL-3.0-or-later LICENSE, About window, `THIRD_PARTY_LICENSES.html` via cargo-about, shipped in the bundle and Windows zip. <!-- id:p1 cu:123kjkdmpxq -->
 - [x] Auto tag-writing is opt-in (off by default); settings persist via eframe storage. <!-- id:p2 cu:123kjkdmpxr -->
@@ -207,6 +211,7 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
   CHANGELOG.md, `scripts/release.sh`, CI checks and tag verification are in; what's left is merging to `master` and running `./scripts/release.sh 1.1.0`.
 - [ ] "New version available" check: fetch `latest.json` from Hiren's site on launch, dismissable banner, off-switch, privacy note updated. <!-- id:p6 cu:123kjkdmpxw -->
 - [ ] Download page on Hiren's site: per-OS buttons, version, size, SHA-256, min OS, changelog, uninstall steps, license + source link. <!-- id:p7 cu:123kjkdmpxx -->
+  Mostly covered by p23 + p25 (GitHub Pages page with all of this except the changelog). What's left is hiren.ninja/projects/qinip linking to it (another session).
 - [x] Windows: real installer + uninstaller (prototype Velopack), OV Authenticode cert, test on a real Windows machine. <!-- id:p8 cu:123kjkdmpxy -->
   Installer done with Inno Setup (`scripts/windows/qinip.iss`, CI builds `qinip-setup-x64.exe`; exe icon via `build.rs` + winresource). Velopack (auto-update) and the cert remain.
 - [x] Shuffle + repeat (off/all/one) in the transport; rules unit-tested. <!-- id:p9 cu:123kjkdpukz -->
@@ -235,6 +240,11 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 ## Diary
 
 <!-- Newest first. One entry per working session. Terse, factual, honest. Append only. -->
+
+### 2026-12-03 — install instructions (sprint track F)
+- Fast-forwarded `master` (15 commits from the other laptop). README "Download and install" and `site/index.html` now carry full macOS and Windows steps: where the app lands, the first-launch warning, update, uninstall with the settings folder (`~/Library/Application Support/Qinip`, `%APPDATA%\Qinip`), the installer's for-me-only choice; Windows marked beta (p12). Checked against the v1.1.0 release: CI log shows the Mac build was not signed or notarised (signing steps skipped), asset names match, every link on the page resolves. Page read at desktop and phone width in the browser pane.
+- p24: repo side done, Hiren's clicks listed on the roadmap line. p26 (Linux) waits for Hiren: what a build takes = ALSA via cpal, D-Bus/MPRIS via souvlaki (or its zbus feature), xdg portal via rfd, a `ubuntu-22.04` job in `release.yml`, AppImage as the package; fallback = "build from source, untested" text.
+- Not pushed: pushing `master` redeploys the page. Not verified on real machines: the Windows installer flow and macOS dialog wording per version.
 
 ### 2026-11-26 — download page
 - Hiren wanted a page like tolaria.md/download. Built `site/index.html` (no framework: one HTML file, dark/light, detects Mac/Windows and shows one button, chips for all four files + checksums + release history, the Open Anyway / SmartScreen steps folded in, version/date/sizes fetched from the Releases API with a static fallback). GitHub Pages enabled with Actions as source; `pages.yml` deploys `site/` on pushes to `master`; first deploy green in 19 s. URL: https://hersh3yy.github.io/qinip/. README's Download section links it.
