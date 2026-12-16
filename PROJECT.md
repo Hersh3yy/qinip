@@ -11,8 +11,8 @@
 
 **What it is** · Free MP3 pack-audition player for macOS/Windows: playlist, coloured 4-band waveform, EQ knobs, background BPM/key/Camelot analysis, gapless autoplay.
 **Stack** · Rust, egui/eframe (immediate-mode GUI), cpal (audio out), symphonia (MP3 decode), rustfft (Qinip's own tempo + key detection), souvlaki (OS media controls), id3 (tag read/write), egui_kittest (headless UI tests).
-**Status** · 🟢 v1.1.0 is public since 2026-11-20: the repo is public and every `releases/latest/download/` link redirects to its asset. `master` = v1.1.0 + an unreleased output-device fix + the `rune-ui/` 2.0 work (own workspace; the shipped app is untouched by it). Next: the Instagram post (p16), a human click-through of Qinip Rune (p21). Still unverified by a human: the Windows installer on a real PC, media keys in the bundle.
-**Repo** · git@github.com:Hersh3yy/qinip.git · working on `feat/2.0-rune`, fast-forwarded into `master` on 2026-11-20 and kept as the working branch (merge to `master` only when sure; releases only via `release.sh` / the Cut release button). Released: 1.1.0; `Cargo.toml` stays 1.1.0 until the next cut.
+**Status** · 🟢 v1.2.0 is public since 2026-12-16 (repo public since 2026-11-20). `master` = v1.2.0 + the `rune-ui/` 2.0 work (own workspace; the shipped app is untouched by it). Next: the Instagram post (p16), a human click-through of Qinip Rune (p21). Still unverified by a human: the Windows installer on a real PC, media keys in the bundle.
+**Repo** · git@github.com:Hersh3yy/qinip.git · working on `feat/2.0-rune`, fast-forwarded into `master` on 2026-11-20 and kept as the working branch (merge to `master` only when sure; releases only via `release.sh` / the Cut release button). Released: 1.2.0; `Cargo.toml` stays 1.2.0 until the next cut.
 **Hosting** · Desktop app. Files on GitHub Releases (dmg + zip for macOS arm64, installer + zip for Windows x64). Download page: https://hersh3yy.github.io/qinip/ (GitHub Pages from `site/`, deployed by `pages.yml` on pushes to `master`).
 **ClickUp** · not linked
 **Last assessed** · 2026-12-16
@@ -67,9 +67,9 @@ Plain-words version, with the why and the launch checklist: `docs/releasing.md`.
 
 ## Status
 
-1.2 is merged into `master` (2026-12-16): the changelog's Unreleased section is its feature list. Tests and clippy are green, and Hiren approved it after using it on his Mac. It is not released yet, and the Windows version has only been compiled.
+v1.2.0 is released (2026-12-16): its changelog section is the feature list. Hiren approved it after using it on his Mac. The Windows build is public too, but nobody has run it on a real Windows PC yet; the README and the release notes say so.
 
-v1.1.0 (2026-11-12) is the public release; the repo went public on 2026-11-20, so the README's download links work for everyone. `master` carries two unreleased things: the output-device fix (a changed default device is followed quietly, a lost one is reconnected and playback resumes) under Unreleased in `CHANGELOG.md`, and `rune-ui/`, the 2.0 experiment on Rune (own workspace: Flat, Liquid Metal and Disco Ball skins, sortable table, the EQ as a mixer channel strip beside the waveform), installed as `~/Applications/Qinip Rune.app` by `rune-ui/make-app.sh`. Still unverified by a human: the Windows installer on a real PC, media keys in the bundle, header sorting and the knobs in Qinip Rune (headless snapshots only). Licence stays GPL-3.0-or-later; with aubio gone it is a choice, not an obligation.
+The repo went public on 2026-11-20, so the README's download links work for everyone. Besides the released app, `master` carries `rune-ui/`, the 2.0 experiment on Rune (own workspace: Flat, Liquid Metal and Disco Ball skins, sortable table, the EQ as a mixer channel strip beside the waveform), installed as `~/Applications/Qinip Rune.app` by `rune-ui/make-app.sh`. Still unverified by a human: the Windows installer on a real PC, media keys in the bundle, header sorting and the knobs in Qinip Rune (headless snapshots only). Licence stays GPL-3.0-or-later; with aubio gone it is a choice, not an obligation.
 
 ## Issues
 
@@ -188,27 +188,27 @@ Qinip opens the *default output* AudioUnit, not one device. When the user switch
 
 ## Roadmap — near future
 
-v1.1.0 is public. 1.2 is on `master` and waits for a release. After that: the post, then 2.0 on Rune.
+v1.2.0 is public. Next: the post, then 2.0 on Rune.
 
-- [x] EQ: the four bands add up to the original; no hole at 350 Hz. On `master`, unreleased. <!-- id:p27 cu:123kjkdu01b -->
-- [x] Moving, removing or deleting the playing track starts the next one. On `master`, unreleased. <!-- id:p28 cu:123kjkdu01c -->
-- [x] Keyboard: Space, arrows, M (move to last folder), Cmd+Z. On `master`, unreleased. <!-- id:p29 cu:123kjkdu01d -->
-- [x] The context menu acts on the whole selection. On `master`, unreleased. <!-- id:p30 cu:123kjkdu01e -->
-- [x] Undo a move, files and rows. On `master`, unreleased. <!-- id:p31 cu:123kjkdu01f -->
-- [x] Qinip rekordbox playlists follow a moved file. On `master`, unreleased. <!-- id:p32 cu:123kjkdu01g -->
-- [x] Everything fits 1100 px; below about 1040 the transport gets its own row. On `master`, unreleased. <!-- id:p33 cu:123kjkdu01h -->
-- [x] Real arrows and ticks instead of boxes. On `master`, unreleased. <!-- id:p34 cu:123kjkdu01j -->
-- [x] Painted rows: whole-row highlight, no green bars, only visible rows drawn. On `master`, unreleased. <!-- id:p35 cu:123kjkdu01k -->
-- [x] Inter, right-aligned numbers, BPM with one decimal. On `master`, unreleased. <!-- id:p36 cu:123kjkdu01m -->
-- [x] Readable labels and delete buttons in every theme (contrast tested). On `master`, unreleased. <!-- id:p37 cu:123kjkdu01n -->
-- [x] Year column from the tags. On `master`, unreleased. <!-- id:p38 cu:123kjkdu01p -->
-- [x] Tempo light and loops follow the kick drum. On `master`, unreleased. <!-- id:p39 cu:123kjkdu01q -->
+- [x] EQ: the four bands add up to the original; no hole at 350 Hz. Released in 1.2.0. <!-- id:p27 cu:123kjkdu01b -->
+- [x] Moving, removing or deleting the playing track starts the next one. Released in 1.2.0. <!-- id:p28 cu:123kjkdu01c -->
+- [x] Keyboard: Space, arrows, M (move to last folder), Cmd+Z. Released in 1.2.0. <!-- id:p29 cu:123kjkdu01d -->
+- [x] The context menu acts on the whole selection. Released in 1.2.0. <!-- id:p30 cu:123kjkdu01e -->
+- [x] Undo a move, files and rows. Released in 1.2.0. <!-- id:p31 cu:123kjkdu01f -->
+- [x] Qinip rekordbox playlists follow a moved file. Released in 1.2.0. <!-- id:p32 cu:123kjkdu01g -->
+- [x] Everything fits 1100 px; below about 1040 the transport gets its own row. Released in 1.2.0. <!-- id:p33 cu:123kjkdu01h -->
+- [x] Real arrows and ticks instead of boxes. Released in 1.2.0. <!-- id:p34 cu:123kjkdu01j -->
+- [x] Painted rows: whole-row highlight, no green bars, only visible rows drawn. Released in 1.2.0. <!-- id:p35 cu:123kjkdu01k -->
+- [x] Inter, right-aligned numbers, BPM with one decimal. Released in 1.2.0. <!-- id:p36 cu:123kjkdu01m -->
+- [x] Readable labels and delete buttons in every theme (contrast tested). Released in 1.2.0. <!-- id:p37 cu:123kjkdu01n -->
+- [x] Year column from the tags. Released in 1.2.0. <!-- id:p38 cu:123kjkdu01p -->
+- [x] Tempo light and loops follow the kick drum. Released in 1.2.0. <!-- id:p39 cu:123kjkdu01q -->
 - [x] Decide and do: make the repo public. Done 2026-11-20 (history scanned for keys first: clean; the ZHU MP3 stays by Hiren's decision); the dmg link now 302s to the v1.1.0 asset. <!-- id:p14 cu:123kjkdqc95 -->
-- [ ] Test the Cut release button once: Actions → Cut release → version `1.1.1` → tick "Only check". It must end green without committing anything. <!-- id:p15 cu:123kjkdqc96 -->
+- [ ] Test the Cut release button once: Actions → Cut release → version `1.2.1` → tick "Only check". It must end green without committing anything. <!-- id:p15 cu:123kjkdqc96 -->
 - [ ] Post: `docs/launch/instagram-post.md`, after p14 and after downloading the dmg yourself in Safari. <!-- id:p16 cu:123kjkdqc97 -->
 - [x] 2.0 spike: Qinip's screen rebuilt on Rune as `rune-ui/` (own workspace, binary `qinip-rune`, pinned dev rev 3d037b4). Parts a–e work, verified headless. Verdict: stay on egui for shipping; Rune is the 2.0 candidate once it settles (see `rune-ui/README.md`). <!-- id:p17 cu:123kjkdqv03 -->
 - [ ] 1.2 / 1.3 features: collected by Hiren while using 1.1.0 this week; add here as they come. <!-- id:p18 cu:123kjkdqv04 -->
-- [x] Audio follows the output device: a changed default is followed quietly (CoreAudio reroutes; the old code printed it as an error), a lost device drops the stream, retries every 2 s and resumes the same track at the same position. Unreleased. <!-- id:p19 cu:123kjkdqv05 -->
+- [x] Audio follows the output device: a changed default is followed quietly (CoreAudio reroutes; the old code printed it as an error), a lost device drops the stream, retries every 2 s and resumes the same track at the same position. Released in 1.2.0. <!-- id:p19 cu:123kjkdqv05 -->
 - [x] Rune: Liquid Metal and Disco Ball skins (rune-fx compositor in `rune-ui/src/gfx.rs`), every header sortable, 40 pt top bar, the EQ as a mixer channel strip beside the waveform (HI→LOW, 0 dB detent, bipolar arcs, dB readouts). Verified by headless snapshots only. <!-- id:p20 cu:123kjkdqv06 -->
 - [ ] Click through Qinip Rune by hand: header sort on all seven columns both ways, knob drag and reset, the two skins on each palette, the context menu. Then decide what 1.2 ships and what waits for 2.0. <!-- id:p21 cu:123kjkdqv07 -->
 - [x] `feat/2.0-rune` fast-forwarded into `master` (2026-11-20); the Rune work ships nothing until a release is cut. <!-- id:p22 cu:123kjkdqv08 -->
@@ -231,7 +231,7 @@ v1.1.0 is public. 1.2 is on `master` and waits for a release. After that: the po
 - [x] `move_to_folder` uses `file_ops::move_file` (copy-then-remove fallback across volumes, tested). <!-- id:r4 cu:123kjkdmpxm -->
 - [ ] `TrackId` identity for `playing_track` / `confirm_delete`; delete the index-shifting code. <!-- id:r6 cu:123kjkdmpxn -->
 - [ ] Unit tests for `remove_from_playlist`, `compare_tracks`, `resample_interleaved` (tempo, keys, tags, EQ and the UI now have tests). <!-- id:r7 cu:123kjkdmpxp -->
-- [ ] A human runs the Windows 1.1.0 zip: launch, play, media keys, themes. Until then the download page calls Windows "beta". <!-- id:p12 cu:123kjkdqc98 -->
+- [ ] A human runs the Windows 1.2.0 zip: launch, play, media keys, themes. Until then the download page calls Windows "beta". <!-- id:p12 cu:123kjkdqc98 -->
   README and download page say "beta" since 2026-12-03. Also check while there: the installer's "for me only" box, the Edge "Keep anyway" path, and that settings land in `%APPDATA%\Qinip\data`.
 - [ ] Decide the licence: aubio (the GPL reason) is gone, so MIT/Apache is possible. Hiren's call; GPL stays until then. <!-- id:p13 cu:123kjkdqc99 -->
 - [x] GPL-3.0-or-later LICENSE, About window, `THIRD_PARTY_LICENSES.html` via cargo-about, shipped in the bundle and Windows zip. <!-- id:p1 cu:123kjkdmpxq -->
@@ -279,7 +279,7 @@ v1.1.0 is public. 1.2 is on `master` and waits for a release. After that: the po
 <!-- Newest first. One entry per working session. Terse, factual, honest. Append only. -->
 
 ### 2026-12-16 — 1.2 built
-- A look-and-feel round first (findings and three mockups, kept outside the repo); Hiren picked findings 1 to 11 for 1.2 and asked for a year column and a tempo light that blinks on the kick. All built on `feat/1.2`, one commit. Merged into `master` the same day, after Hiren used it and approved.
+- A look-and-feel round first (findings and three mockups, kept outside the repo); Hiren picked findings 1 to 11 for 1.2 and asked for a year column and a tempo light that blinks on the kick. All built on `feat/1.2`, one commit. Merged into `master` and released as v1.2.0 the same day, after Hiren used it and approved.
 - New: `src/kick.rs` (kick detection and beat grid), `src/app/playlist_view.rs` (the table, split out of `app.rs`), Inter in `assets/fonts/`.
 - Checked: unit and UI tests, strict clippy, `cargo check` of `rune-ui`, renders of all themes at 1100x700 and 760x520, beats against rekordbox's grids for 61 tracks, 0.3 ms per frame with 2,000 tracks. Not checked: listening by a human, Windows, the packaged app.
 
