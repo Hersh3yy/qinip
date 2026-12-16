@@ -42,7 +42,7 @@ Same idea here: load a bunch of songs, crack one open, see the waveform inside. 
 
 Intel Macs are not supported yet. Linux: no ready-made download, see [Linux](#linux).
 
-**Windows is beta.** The Windows files come out of the same release build as the Mac ones, but nobody has run 1.1.0 on a real Windows PC from start to finish yet. If something goes wrong, please [report it](https://github.com/Hersh3yy/qinip/issues).
+**Windows is beta.** The Windows files come out of the same release build as the Mac ones, but nobody has run 1.2.0 on a real Windows PC yet. If something goes wrong, please [report it](https://github.com/Hersh3yy/qinip/issues).
 
 **Why the warning.** Qinip is free and not signed with a paid developer certificate, so macOS and Windows both warn the first time you open it. That means "we don't know this developer", not "this is dangerous". The steps below get you past it once. Want to be sure the file is the real one? See [Checking a download](#checking-a-download).
 

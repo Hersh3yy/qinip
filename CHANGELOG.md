@@ -26,6 +26,9 @@ Work in progress goes under **Unreleased**. `scripts/release.sh` turns that sect
 - Arrows and ticks that showed as empty boxes.
 - Switching the Mac's output device while a track plays (AirPods on, a USB interface plugged in) no longer logs `audio stream error: default output device changed`; the sound follows the new device and the status line says so. When the device disappears and nothing replaces it, Qinip pauses, shows the audio banner, and reconnects by itself every two seconds; once an output is back it resumes the same track at the same position.
 
+### Not tested yet
+- Windows is still beta. This version is built for Windows by the same release build as the Mac one, but nobody has run it on a real Windows PC yet. If something goes wrong, please [report it](https://github.com/Hersh3yy/qinip/issues).
+
 ## [1.1.0] - 2026-11-12
 
 ### Added
