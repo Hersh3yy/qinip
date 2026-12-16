@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat, StreamConfig};
@@ -30,9 +31,63 @@ pub struct PlaybackStatus {
     duration_frames: AtomicU64,
     sample_rate: AtomicU64,
     playing: AtomicBool,
+    clock: PlaybackClock,
+}
+
+/// When the sound actually leaves the speakers. The playhead is ahead of it:
+/// it counts what was handed to the device, a buffer at a time, and a
+/// Bluetooth headset plays that a fifth of a second later.
+#[derive(Debug)]
+struct PlaybackClock {
+    started: Instant,
+    /// The newest buffer: its first frame, when it was filled, and how long
+    /// after that the device plays it (both in microseconds).
+    frame: AtomicU64,
+    filled_at: AtomicU64,
+    delay: AtomicU64,
+}
+
+impl PlaybackClock {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            frame: AtomicU64::new(0),
+            filled_at: AtomicU64::new(0),
+            delay: AtomicU64::new(0),
+        }
+    }
+
+    fn mark(&self, frame: u64, info: &cpal::OutputCallbackInfo) {
+        let times = info.timestamp();
+        // A device that reports nonsense must not move the light by seconds.
+        let delay = times
+            .playback
+            .saturating_duration_since(times.callback)
+            .min(Duration::from_millis(500));
+        self.frame.store(frame, Ordering::Relaxed);
+        self.delay.store(delay.as_micros() as u64, Ordering::Relaxed);
+        self.filled_at
+            .store(self.started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
 }
 
 impl PlaybackStatus {
+    /// Where the listener is in the track, which is a little behind
+    /// `position_secs`. For anything that has to land on the beat.
+    pub fn heard_secs(&self) -> f64 {
+        let position = self.position_secs();
+        if !self.is_playing() {
+            return position;
+        }
+        let rate = self.sample_rate.load(Ordering::Relaxed).max(1) as f64;
+        let clock = &self.clock;
+        let since = clock.started.elapsed().as_micros() as f64
+            - clock.filled_at.load(Ordering::Relaxed) as f64;
+        let delay = clock.delay.load(Ordering::Relaxed) as f64;
+        let heard = clock.frame.load(Ordering::Relaxed) as f64 / rate + (since - delay) / 1e6;
+        heard.clamp(0.0, position.max(0.0))
+    }
+
     pub fn position_secs(&self) -> f64 {
         let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
         self.playhead_frame.load(Ordering::Relaxed) as f64 / rate as f64
@@ -158,7 +213,8 @@ impl PlaybackEngine {
         let stream = match sample_format {
             SampleFormat::F32 => device.build_output_stream(
                 stream_config,
-                move |data: &mut [f32], _| {
+                move |data: &mut [f32], info| {
+                    status_cb.clock.mark(shared_cb.playhead_frame.load(Ordering::Relaxed), info);
                     render_output_f32(data, &shared_cb, &status_cb);
                 },
                 stream_error_sink(Arc::clone(&shared)),
@@ -173,7 +229,8 @@ impl PlaybackEngine {
                 let mut scratch: Vec<f32> = Vec::new();
                 device.build_output_stream(
                     stream_config,
-                    move |data: &mut [i16], _| {
+                    move |data: &mut [i16], info| {
+                        status_cb.clock.mark(shared_cb.playhead_frame.load(Ordering::Relaxed), info);
                         fill_from_f32_scratch(data, &mut scratch, &shared_cb, &status_cb);
                     },
                     stream_error_sink(Arc::clone(&shared)),
@@ -184,7 +241,8 @@ impl PlaybackEngine {
                 let mut scratch: Vec<f32> = Vec::new();
                 device.build_output_stream(
                     stream_config,
-                    move |data: &mut [u16], _| {
+                    move |data: &mut [u16], info| {
+                        status_cb.clock.mark(shared_cb.playhead_frame.load(Ordering::Relaxed), info);
                         fill_from_f32_scratch(data, &mut scratch, &shared_cb, &status_cb);
                     },
                     stream_error_sink(Arc::clone(&shared)),
@@ -207,6 +265,14 @@ impl PlaybackEngine {
         let (shared, status) = Self::shared_state(2, 44_100);
         dev::log("audio output unavailable, running silent");
         Self::from_parts(shared, status, None)
+    }
+
+    /// For UI tests: count as playing without an output, so what happens
+    /// "while a track plays" can be tested.
+    #[cfg(test)]
+    pub(crate) fn pretend_playing(&self) {
+        self.shared.playing.store(true, Ordering::Relaxed);
+        self.status.playing.store(true, Ordering::Relaxed);
     }
 
     pub fn has_output(&self) -> bool {
@@ -277,6 +343,7 @@ impl PlaybackEngine {
             duration_frames: AtomicU64::new(0),
             sample_rate: AtomicU64::new(output_sample_rate as u64),
             playing: AtomicBool::new(false),
+            clock: PlaybackClock::new(),
         });
 
         (shared, status)
@@ -640,10 +707,8 @@ fn render_output_f32(data: &mut [f32], shared: &SharedPlayback, status: &Playbac
             let loop_start = shared.loop_start_frame.load(Ordering::Relaxed);
             let loop_end = shared.loop_end_frame.load(Ordering::Relaxed);
             if loop_end > loop_start && frame >= loop_end {
+                // The EQ keeps running over the seam; starting it afresh would click.
                 frame = loop_start;
-                for eq in eqs.iter_mut() {
-                    eq.reset(shared.output_sample_rate);
-                }
             }
         }
         out_frame += 1;
@@ -756,6 +821,24 @@ mod stream_event_tests {
         engine.shared.stream_event.fetch_max(StreamEvent::LOST, Ordering::Relaxed);
         engine.shared.stream_event.fetch_max(StreamEvent::CHANGED, Ordering::Relaxed);
         assert_eq!(engine.take_stream_event(), StreamEvent::DeviceLost);
+    }
+
+    #[test]
+    fn heard_position_trails_the_playhead_by_the_output_delay() {
+        let engine = PlaybackEngine::silent();
+        let status = engine.status();
+        status.playhead_frame.store(44_100, Ordering::Relaxed);
+        assert_eq!(status.heard_secs(), 1.0, "paused: the playhead itself");
+
+        engine.pretend_playing();
+        let instant = cpal::StreamInstant::from_millis;
+        let info = cpal::OutputCallbackInfo::new(cpal::OutputStreamTimestamp {
+            callback: instant(1000),
+            playback: instant(1200),
+        });
+        status.clock.mark(44_100 - 512, &info);
+        let heard = status.heard_secs();
+        assert!((0.78..0.95).contains(&heard), "{heard}");
     }
 
     #[test]

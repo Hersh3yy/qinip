@@ -3,6 +3,7 @@ pub mod waveform;
 pub mod bands;
 pub mod bpm;
 pub mod key;
+pub mod kick;
 pub mod playlist;
 pub mod selection;
 pub mod playback;

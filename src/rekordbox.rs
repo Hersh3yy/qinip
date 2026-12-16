@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 /// A track as exported. A snapshot of what Qinip knew when it was added, so a
 /// crate keeps working after the Qinip playlist is cleared.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CrateTrack {
     pub path: PathBuf,
     pub title: String,
@@ -67,6 +67,19 @@ impl Crates {
             }
         }
         added
+    }
+
+    /// The file moved on disk: follow it in every playlist. Returns whether
+    /// any playlist had it.
+    pub fn relocate(&mut self, old: &Path, new: &Path) -> bool {
+        let mut found = false;
+        for track in self.crates.iter_mut().flat_map(|c| &mut c.tracks) {
+            if track.path == old {
+                track.path = new.to_path_buf();
+                found = true;
+            }
+        }
+        found
     }
 
     pub fn remove_crate(&mut self, name: &str) {

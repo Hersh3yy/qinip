@@ -25,6 +25,7 @@ use qinip::bpm::detect_bpm;
 use qinip::decode::{DecodedAudio, decode_to_samples};
 use qinip::eq::{BandWaveform, EqGains, band_waveform_peaks};
 use qinip::key::detect_key;
+use qinip::kick::find_kicks;
 use qinip::playback::PlaybackEngine;
 use qinip::playlist::{AnalysisState, Playlist, SortColumn, SortDirection, TrackEntry};
 use rune_kit::SortDir;
@@ -330,7 +331,7 @@ impl App {
 
     fn apply_update(&mut self, update: WorkerUpdate) {
         match update {
-            WorkerUpdate::TrackReady { path, audio, peaks, autoplay: _ } => {
+            WorkerUpdate::TrackReady { path, audio, peaks, kicks, autoplay: _ } => {
                 let Some(index) = self.playlist.index_of(&path) else { return };
                 self.waveform_cache.insert(path.clone(), peaks);
                 // Tracks whose BPM and key came from their tags are already Done; this decode
@@ -339,6 +340,7 @@ impl App {
                 {
                     let track = &mut self.playlist.tracks[index];
                     track.duration_secs = Some(audio.duration_secs());
+                    track.set_kicks(kicks);
                     if needs_analysis {
                         track.analysis = AnalysisState::Analyzing;
                     }
@@ -661,6 +663,17 @@ impl App {
         self.playing_track.and_then(|i| self.playlist.tracks.get(i)).and_then(|t| t.bpm)
     }
 
+    /// The tempo light: 1 on the beat, falling to 0 before the next.
+    pub fn beat_glow(&self) -> f32 {
+        let heard = match self.preview_position {
+            Some(position) => position,
+            None => self.playback.status().heard_secs(),
+        };
+        self.playing_track
+            .and_then(|i| self.playlist.tracks.get(i))
+            .map_or(0.0, |t| t.beats.glow(heard))
+    }
+
     fn track_duration(&self, index: Option<usize>) -> f64 {
         index.and_then(|i| self.playlist.tracks.get(i)).and_then(|t| t.duration_secs).unwrap_or(0.0)
     }
@@ -682,8 +695,10 @@ impl App {
                     continue;
                 }
             };
-            let peaks = band_waveform_peaks(&audio.downmix_to_mono(), audio.sample_rate, WAVEFORM_PEAKS);
+            let mono = audio.downmix_to_mono();
+            let peaks = band_waveform_peaks(&mono, audio.sample_rate, WAVEFORM_PEAKS);
             track.duration_secs = Some(audio.duration_secs());
+            track.set_kicks(find_kicks(&mono, audio.sample_rate));
             self.waveform_cache.insert(path.clone(), peaks);
             if track.analysis != AnalysisState::Done {
                 let bpm = detect_bpm(&audio);

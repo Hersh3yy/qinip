@@ -15,7 +15,7 @@
 **Repo** · git@github.com:Hersh3yy/qinip.git · working on `feat/2.0-rune`, fast-forwarded into `master` on 2026-11-20 and kept as the working branch (merge to `master` only when sure; releases only via `release.sh` / the Cut release button). Released: 1.1.0; `Cargo.toml` stays 1.1.0 until the next cut.
 **Hosting** · Desktop app. Files on GitHub Releases (dmg + zip for macOS arm64, installer + zip for Windows x64). Download page: https://hersh3yy.github.io/qinip/ (GitHub Pages from `site/`, deployed by `pages.yml` on pushes to `master`).
 **ClickUp** · not linked
-**Last assessed** · 2026-11-26
+**Last assessed** · 2026-12-16
 
 ---
 
@@ -67,6 +67,8 @@ Plain-words version, with the why and the launch checklist: `docs/releasing.md`.
 
 ## Status
 
+1.2 is built on the local branch `feat/1.2` (2026-12-16): the changelog's Unreleased section is its feature list. Tests and clippy are green; nobody has listened to it yet, and it is not merged or released.
+
 v1.1.0 (2026-11-12) is the public release; the repo went public on 2026-11-20, so the README's download links work for everyone. `master` carries two unreleased things: the output-device fix (a changed default device is followed quietly, a lost one is reconnected and playback resumes) under Unreleased in `CHANGELOG.md`, and `rune-ui/`, the 2.0 experiment on Rune (own workspace: Flat, Liquid Metal and Disco Ball skins, sortable table, the EQ as a mixer channel strip beside the waveform), installed as `~/Applications/Qinip Rune.app` by `rune-ui/make-app.sh`. Still unverified by a human: the Windows installer on a real PC, media keys in the bundle, header sorting and the knobs in Qinip Rune (headless snapshots only). Licence stays GPL-3.0-or-later; with aubio gone it is a choice, not an obligation.
 
 ## Issues
@@ -76,9 +78,10 @@ v1.1.0 (2026-11-12) is the public release; the repo went public on 2026-11-20, s
 | warning | The **Cut release** button (`cut-release.yml`) has never run. v1.1.0 was cut from the terminal. Try it once with "Only check" before relying on it. | `.github/workflows/cut-release.yml` |
 | serious | No human has run the Windows build. It cross-compiles and the launch crash (souvlaki needing an HWND) is fixed by passing the window handle, but media keys and the whole UI are untested there. | `src/app.rs` (`init_system_media`), CI Windows job |
 | serious | Mac builds are ad-hoc signed: users get the "Open Anyway" dance once. Needs the paid Apple Developer account or a sponsor. | `scripts/package-macos.sh` |
-| warning | `playing_track` / `confirm_delete` are raw indices hand-shifted on remove and cleared on sort; a `TrackId` would delete that code. | `src/app.rs` (`remove_from_playlist`) |
+| warning | `playing_track` is a raw index hand-shifted on remove; a `TrackId` would delete that code. (Delete and move work with paths since 1.2.) | `src/app.rs` (`take_row`) |
 | warning | Resampling runs on the UI thread on Load when device rate ≠ file rate (44.1 vs 48 kHz). Tens of ms stall per track. | `src/playback.rs` (`resolve_track_samples`) |
 | warning | A single big `app.rs` (~2,900 lines) holds state, logic and all drawing. | `src/app.rs` |
+| note | The tempo light sits on the wrong part of the beat in 2 of 61 test tracks: an off-beat bass that hits like a kick. A "shift half a beat" nudge would fix it by hand. | `src/kick.rs` |
 | note | Worker polls with a 20 ms sleep instead of blocking on `recv()`. | `src/worker.rs` |
 | note | souvlaki pulls `block 0.1.6` (future-incompat warning). symphonia 0.6 and egui 0.37 held back (breaking). | `Cargo.lock` |
 | note | Drum & bass reads at half tempo (87 for a 174 track): the 2-beat lag is the stronger autocorrelation peak and the DJ-tempo prior agrees. A ×2 button or genre-aware range would fix it. | `src/bpm.rs` (`prior`) |
@@ -90,6 +93,7 @@ Immediate-mode GUI: `eframe::App` for `QinipApp` runs every frame as `logic()` (
 The pieces:
 - **Playlist model** (`src/playlist.rs`): `Playlist { tracks: Vec<TrackEntry> }`. `TrackEntry` holds path, tags, analysis state, `load_order` (to restore the unsorted view), `source_folder` (which Load Folder / drop it came from; drives the group headers), and listen tracking (`listened_secs`, `played` at 20s). `append_folder`/`append_paths` walk MP3s, skip dupes, keep insertion order.
 - **Selection** (`src/selection.rs`): `Selection { anchor, set }`. The anchor is what single-row actions (Enter, waveform, transport) act on; the set is what Backspace removes. `remap` carries it across a sort, `after_remove` across a removal. Unit-tested.
+- **Playlist table** (`src/app/playlist_view.rs`): painted rows of one height, only the visible ones; clicks and menu picks become `Action`s that run after drawing.
 - **Playback** (`src/playback.rs`, `src/transport.rs`): a cpal output callback reads the shared track buffer (no allocation on the audio thread); `PlaybackEngine::status()` is the UI's read model (playing?, position, duration). EQ applied in the audio path. `silent()` is the no-device fallback.
 - **Analysis** (`src/worker.rs`, `src/bpm.rs`, `src/key.rs`, `src/tags.rs`, `src/decode.rs`, `src/eq.rs`): tags first (`read_analysis_tags`: TBPM/TKEY in any common notation); the worker decodes and builds the per-band waveform off the UI thread; a thread per track runs the tempogram (`bpm.rs`: onset envelope → autocorrelation → comb-filter phase) and chroma key detection (`key.rs`), results arrive over channels and merge into the `TrackEntry` without overwriting tagged values. Decoded audio is pruned to the playing + upcoming tracks.
 - **OS media** (`src/media.rs`, NEW): souvlaki `MediaControls`; `poll_system_media` (`src/app.rs:703`) drains events (Play/Pause/Toggle/Next/Prev/Seek) into engine calls; `sync_system_media` pushes title/artist/position/state back to Now Playing each frame while playing.
@@ -152,6 +156,20 @@ sequenceDiagram
 
 🗣️ **Say it to a senior** — "We don't track beats, we measure the period: autocorrelate the onset envelope, pick the peak in the 70–180 BPM window, refine it with a parabola, then recover the phase with a comb filter."
 
+### Tempo light: the kick, then one grid for the whole track
+
+`kick.rs` finds a kick by two things at once: a knock below 1,500 Hz within 5 ms, and the low end (below 110 Hz) rising within 60 ms. The two rises are multiplied, so a bass note (slow, no knock) and a clap (no low end) both score low. The knock gives the exact moment.
+
+A single kick is not trustworthy, so the light does not blink on raw hits. `BeatGrid` fits the tempo within 1 % of the known BPM and then takes the place in the beat where most of the drum lands. If every quarter of the track agrees, the whole grid is that one line, breakdowns included. If not (a live drummer, an edit), it walks from kick to kick and locks on again after a gap.
+
+Checked on 2026-12-16 against rekordbox's own beat grids for 61 tracks: 95 % of the beats land within 30 ms, against 21 % for the old light. A constant offset of about 24 ms that rekordbox's grids have on part of the MP3s was taken out of that comparison. In 56 of the 61 at least 90 % of the beats agree. Of the other five, two sit on the wrong part of the beat (an off-beat bass that hits like a kick), one is about 36 ms late, and two agree for most of the track.
+
+The other half is timing on screen. The playhead counts samples handed to the device, which play later (about 14 to 24 ms on a Mac's own output; more on Bluetooth). `PlaybackStatus::heard_secs` subtracts the delay cpal reports, and the app asks for a frame exactly on the next beat.
+
+### EQ: bands that add back up
+
+The four bands come from Linkwitz-Riley crossovers (250, 2,000 and 6,000 Hz), with an all-pass on the lower branches so all bands have the same phase. Without it they cancel near the crossovers, which was the hole at 350 Hz. With every knob at 100 % the original samples are played untouched.
+
 ### Batch removal has to run high index to low
 
 🔭 **What it does** — Tracks live in a `Vec`, so removing index `i` shifts every later index down by one. Deleting a multi-selection by ascending index corrupts the rest of the selection. Removing in descending order keeps the not-yet-removed indices valid.
@@ -170,8 +188,21 @@ Qinip opens the *default output* AudioUnit, not one device. When the user switch
 
 ## Roadmap — near future
 
-v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cut-release button.
+v1.1.0 is public. 1.2 is built on `feat/1.2` and waits for Hiren's ears and a merge. After that: the post, then 2.0 on Rune.
 
+- [x] EQ: the four bands add up to the original; no hole at 350 Hz. On `feat/1.2`, unreleased. <!-- id:p27 cu:123kjkdu01b -->
+- [x] Moving, removing or deleting the playing track starts the next one. On `feat/1.2`, unreleased. <!-- id:p28 cu:123kjkdu01c -->
+- [x] Keyboard: Space, arrows, M (move to last folder), Cmd+Z. On `feat/1.2`, unreleased. <!-- id:p29 cu:123kjkdu01d -->
+- [x] The context menu acts on the whole selection. On `feat/1.2`, unreleased. <!-- id:p30 cu:123kjkdu01e -->
+- [x] Undo a move, files and rows. On `feat/1.2`, unreleased. <!-- id:p31 cu:123kjkdu01f -->
+- [x] Qinip rekordbox playlists follow a moved file. On `feat/1.2`, unreleased. <!-- id:p32 cu:123kjkdu01g -->
+- [x] Everything fits 1100 px; below about 1040 the transport gets its own row. On `feat/1.2`, unreleased. <!-- id:p33 cu:123kjkdu01h -->
+- [x] Real arrows and ticks instead of boxes. On `feat/1.2`, unreleased. <!-- id:p34 cu:123kjkdu01j -->
+- [x] Painted rows: whole-row highlight, no green bars, only visible rows drawn. On `feat/1.2`, unreleased. <!-- id:p35 cu:123kjkdu01k -->
+- [x] Inter, right-aligned numbers, BPM with one decimal. On `feat/1.2`, unreleased. <!-- id:p36 cu:123kjkdu01m -->
+- [x] Readable labels and delete buttons in every theme (contrast tested). On `feat/1.2`, unreleased. <!-- id:p37 cu:123kjkdu01n -->
+- [x] Year column from the tags. On `feat/1.2`, unreleased. <!-- id:p38 cu:123kjkdu01p -->
+- [x] Tempo light and loops follow the kick drum. On `feat/1.2`, unreleased. <!-- id:p39 cu:123kjkdu01q -->
 - [x] Decide and do: make the repo public. Done 2026-11-20 (history scanned for keys first: clean; the ZHU MP3 stays by Hiren's decision); the dmg link now 302s to the v1.1.0 asset. <!-- id:p14 cu:123kjkdqc95 -->
 - [ ] Test the Cut release button once: Actions → Cut release → version `1.1.1` → tick "Only check". It must end green without committing anything. <!-- id:p15 cu:123kjkdqc96 -->
 - [ ] Post: `docs/launch/instagram-post.md`, after p14 and after downloading the dmg yourself in Safari. <!-- id:p16 cu:123kjkdqc97 -->
@@ -220,6 +251,9 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 
 ## Roadmap — far future
 
+- [ ] 2.0: the player as a mixer channel strip. <!-- id:p40 cu:123kjkdu01r -->
+- [ ] 2.0: folders to sort into, next to the list. <!-- id:p41 cu:123kjkdu01t -->
+- [ ] 2.0: bring the 1.2 features over to Rune. <!-- id:p42 cu:123kjkdu01u -->
 - [ ] Resampling off the UI thread, or cache per device rate. <!-- id:r8 cu:123kjkdmpxz -->
 - [ ] Worker blocks on `recv()` instead of a 20 ms sleep. <!-- id:r9 cu:123kjkdmpy0 -->
 - [ ] Split the god object: `playlist_view.rs`, `transport_view.rs`, `theme.rs`, `analysis.rs`, and a `PlaylistAction` enum (name the Command pattern already in use). <!-- id:r10 cu:123kjkdmpy1 -->
@@ -243,6 +277,11 @@ v1.1.0 is public. Next: the post, then a human pass over Qinip Rune, then the Cu
 ## Diary
 
 <!-- Newest first. One entry per working session. Terse, factual, honest. Append only. -->
+
+### 2026-12-16 — 1.2 built
+- A look-and-feel round first (findings and three mockups, kept outside the repo); Hiren picked findings 1 to 11 for 1.2 and asked for a year column and a tempo light that blinks on the kick. All built on `feat/1.2`, one commit, not pushed.
+- New: `src/kick.rs` (kick detection and beat grid), `src/app/playlist_view.rs` (the table, split out of `app.rs`), Inter in `assets/fonts/`.
+- Checked: unit and UI tests, strict clippy, `cargo check` of `rune-ui`, renders of all themes at 1100x700 and 760x520, beats against rekordbox's grids for 61 tracks, 0.3 ms per frame with 2,000 tracks. Not checked: listening by a human, Windows, the packaged app.
 
 ### 2026-12-04 — release check
 - Checked: release files match `SHA256SUMS.txt` and GitHub's digests; repo has no signing secrets (1.1.0 Mac build ad-hoc, not notarised; Windows unsigned); Pages has no custom domain yet and `qinip.hiren.ninja` has no DNS record. Publication, distribution and funding/premium added as f11–f13 (later).

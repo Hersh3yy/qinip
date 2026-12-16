@@ -5,6 +5,7 @@ use walkdir::WalkDir;
 
 use crate::decode::probe_metadata;
 use crate::key::to_camelot;
+use crate::kick::{BeatGrid, Kick};
 use crate::tags::read_analysis_tags;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub struct TrackEntry {
     pub title: String,
     pub artist: String,
     pub track_number: Option<u32>,
+    pub year: Option<u16>,
     pub duration_secs: Option<f64>,
     pub bpm: Option<f32>,
     pub key: Option<String>,
@@ -43,6 +45,11 @@ pub struct TrackEntry {
     /// Where Qinip heard the first beat (seconds); beat k is at
     /// `offset + k * 60 / bpm`. Only known for a Qinip-analyzed BPM.
     pub beat_offset_secs: Option<f32>,
+    /// The kick drum hits, once the track was decoded.
+    kicks: Vec<Kick>,
+    /// Where the beats are, from the BPM and the kicks. Drives the tempo
+    /// light and the loop buttons.
+    pub beats: BeatGrid,
 }
 
 impl TrackEntry {
@@ -63,10 +70,13 @@ impl TrackEntry {
             title: meta.title,
             artist: meta.artist,
             track_number: meta.track_number,
+            year: tagged.year,
             duration_secs: meta.duration_secs,
             tagged_bpm: tagged.bpm.is_some(),
             tagged_key: tagged.key.is_some(),
             beat_offset_secs: None,
+            kicks: Vec::new(),
+            beats: BeatGrid::default(),
             bpm: tagged.bpm,
             key: tagged.key,
             camelot,
@@ -125,6 +135,10 @@ impl TrackEntry {
             .to_string()
     }
 
+    pub fn year_label(&self) -> String {
+        self.year.map_or_else(|| "—".to_string(), |y| y.to_string())
+    }
+
     pub fn duration_label(&self) -> String {
         self.duration_secs
             .map(format_duration)
@@ -135,7 +149,7 @@ impl TrackEntry {
         match (&self.analysis, self.bpm) {
             (AnalysisState::Failed(msg), _) => format!("err: {msg}"),
             (AnalysisState::Loading | AnalysisState::Analyzing, _) => "…".to_string(),
-            (_, Some(bpm)) => format!("{bpm:.0}"),
+            (_, Some(bpm)) => format!("{bpm:.1}"),
             _ => "—".to_string(),
         }
     }
@@ -158,6 +172,21 @@ impl TrackEntry {
         }
     }
 
+    /// Store the kicks heard in the decoded audio.
+    pub fn set_kicks(&mut self, kicks: Vec<Kick>) {
+        self.kicks = kicks;
+        self.update_beats();
+    }
+
+    fn update_beats(&mut self) {
+        self.beats = BeatGrid::new(
+            &self.kicks,
+            self.bpm.unwrap_or(0.0),
+            self.beat_offset_secs.unwrap_or(0.0),
+            self.duration_secs.unwrap_or(0.0) as f32,
+        );
+    }
+
     /// Store Qinip's analysis, keeping any value the file's tags already gave.
     pub fn set_analysis_result(&mut self, bpm: f32, beat_offset_secs: f32, key: String) {
         if !self.tagged_bpm {
@@ -169,6 +198,7 @@ impl TrackEntry {
             self.key = Some(key);
         }
         self.analysis = AnalysisState::Done;
+        self.update_beats();
     }
 
     /// Forget the tagged values and queue a fresh Qinip analysis.
@@ -180,6 +210,7 @@ impl TrackEntry {
         self.key = None;
         self.camelot = None;
         self.analysis = AnalysisState::Pending;
+        self.update_beats();
     }
 
     /// Where the BPM/key values come from, for the tooltip.
@@ -216,6 +247,7 @@ pub enum SortColumn {
     TrackNumber,
     Artist,
     Title,
+    Year,
     Duration,
     Bpm,
     Key,
@@ -319,6 +351,12 @@ impl Playlist {
         });
     }
 
+    /// Put a track back that was taken out earlier (undo of a move). It lands
+    /// at the end; sorting or restoring the load order puts it in its place.
+    pub fn put_back(&mut self, track: TrackEntry) {
+        self.tracks.push(track);
+    }
+
     pub fn restore_load_order(&mut self) {
         self.tracks.sort_by_key(|t| t.load_order);
     }
@@ -352,6 +390,7 @@ fn compare_tracks(a: &TrackEntry, b: &TrackEntry, column: SortColumn) -> std::cm
             .cmp(&b.track_number.unwrap_or(u32::MAX)),
         SortColumn::Artist => a.artist.to_lowercase().cmp(&b.artist.to_lowercase()),
         SortColumn::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+        SortColumn::Year => a.year.cmp(&b.year),
         SortColumn::Duration => a
             .duration_secs
             .unwrap_or(0.0)

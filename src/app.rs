@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
 use eframe::egui;
+
+mod playlist_view;
 
 use crate::bpm::detect_bpm;
 use crate::decode::DecodedAudio;
@@ -18,8 +21,9 @@ use crate::selection::Selection;
 use crate::playback::{PlaybackEngine, StreamEvent};
 
 /// How often the UI tries to reopen a missing audio output.
-const AUDIO_RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
-use crate::playlist::{AnalysisState, Playlist, SortColumn, SortDirection};
+const AUDIO_RETRY_EVERY: Duration = Duration::from_secs(2);
+use crate::kick::BeatGrid;
+use crate::playlist::{AnalysisState, Playlist, SortColumn, SortDirection, TrackEntry};
 use crate::rekordbox::{self, CrateTrack, Crates, ExportTarget, Setup as RekordboxSetup};
 use crate::tags;
 use crate::theme::{Palette, ThemeChoice};
@@ -42,45 +46,10 @@ struct AnalysisResult {
     outcome: Result<AnalysisValues, String>,
 }
 
-/// Resizable playlist column widths (Title column takes remaining space).
-#[derive(Clone)]
-struct PlaylistColumns {
-    track_num: f32,
-    artist: f32,
-    title: f32,
-    duration: f32,
-    bpm: f32,
-    key: f32,
-    camelot: f32,
-    played: f32,
-}
-
-impl Default for PlaylistColumns {
-    fn default() -> Self {
-        Self {
-            track_num: 36.0,
-            artist: 160.0,
-            title: 220.0,
-            duration: 56.0,
-            bpm: 48.0,
-            key: 80.0,
-            camelot: 64.0,
-            played: 52.0,
-        }
-    }
-}
-
-impl PlaylistColumns {
-    fn fixed_width(&self) -> f32 {
-        self.track_num + self.artist + self.duration + self.bpm + self.key + self.camelot + self.played
-    }
-
-    /// Width left for the title column: everything else, the gaps, and the
-    /// eight 6 px resize handles the headers draw.
-    fn title_width(&self, avail: f32, spacing: f32) -> f32 {
-        (avail - self.fixed_width() - spacing * 7.0 - 8.0 * 6.0).max(self.title)
-    }
-}
+/// What the EQ knobs and the transport need to stand next to each other.
+const CONTROLS_WIDTH: f32 = 1040.0;
+/// The speaker button, the volume fader and its percentage.
+const VOLUME_WIDTH: f32 = 225.0;
 
 /// User preferences that persist across launches (eframe storage, under
 /// ~/Library/Application Support/Qinip on macOS, %APPDATA%\Qinip on Windows).
@@ -101,6 +70,16 @@ struct Settings {
     crates: Crates,
 }
 
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 /// A folder's own name for the menu; the whole path for a drive root.
 fn folder_name(folder: &Path) -> String {
     folder
@@ -109,17 +88,22 @@ fn folder_name(folder: &Path) -> String {
         .unwrap_or_else(|| folder.display().to_string())
 }
 
-/// Modal state for "Move to folder…": a plain alert, or the replace/cancel
-/// prompt when the destination already has a file with that name.
+/// Modal state for moving files: a plain alert, or the replace/skip prompt
+/// for names the destination already has (asked one by one).
 #[derive(Clone)]
 enum MoveDialog {
     Alert(String),
-    NameCollision {
-        index: usize,
-        old_path: PathBuf,
-        new_path: PathBuf,
-    },
+    NameCollision(Vec<(PathBuf, PathBuf)>),
 }
+
+/// One file that was moved, with its playlist row, so it can be put back.
+struct MovedTrack {
+    track: TrackEntry,
+    now_at: PathBuf,
+}
+
+/// How many moves can be undone.
+const UNDO_STEPS: usize = 50;
 
 /// What happens when the playing track ends (and what Next does).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -217,13 +201,18 @@ pub struct QinipApp {
     rb_new: Option<(String, Vec<PathBuf>)>,
     was_playing: bool,
     last_listen_at: Option<f64>,
-    /// When set, show a confirm dialog before deleting this playlist index from disk.
-    confirm_delete: Option<usize>,
+    /// When set, show a confirm dialog before deleting these files from disk.
+    confirm_delete: Option<Vec<PathBuf>>,
     move_dialog: Option<MoveDialog>,
     /// The folder the last track was moved to (kept between launches).
     last_move_folder: Option<PathBuf>,
+    /// Moves since launch, newest last; each undo takes one.
+    moves: Vec<Vec<MovedTrack>>,
+    /// Bring the focused row into view on the next frame.
+    scroll_to_selected: bool,
     playlist_sort: Option<(SortColumn, SortDirection)>,
-    playlist_columns: PlaylistColumns,
+    /// Playlist column widths; the title takes what is left.
+    column_widths: playlist_view::Widths,
     /// True once we've queued the upcoming track for gapless autoplay.
     autoplay_preloaded: bool,
     /// `None` if the OS media-controls integration failed to start; the app
@@ -258,6 +247,8 @@ impl QinipApp {
             eprintln!("[dev] tip: use `cargo run --release` for ~18x faster analysis");
         }
 
+
+        crate::theme::install_fonts(&cc.egui_ctx);
 
         if !headless {
             crate::macos_icon::set_dock_icon();
@@ -335,8 +326,10 @@ impl QinipApp {
             confirm_delete: None,
             move_dialog: None,
             last_move_folder: settings.last_move_folder,
+            moves: Vec::new(),
+            scroll_to_selected: false,
             playlist_sort: None,
-            playlist_columns: PlaylistColumns::default(),
+            column_widths: playlist_view::default_widths(),
             autoplay_preloaded: false,
             system_media,
             audio_error,
@@ -355,6 +348,7 @@ impl QinipApp {
                     path,
                     audio,
                     peaks,
+                    kicks,
                     autoplay: _,
                 } => {
                     let Some(track_index) = self.playlist.index_of(&path) else {
@@ -378,6 +372,7 @@ impl QinipApp {
                         .is_some_and(|t| t.analysis != AnalysisState::Done);
                     if let Some(track) = self.playlist.tracks.get_mut(track_index) {
                         track.duration_secs = Some(audio.duration_secs());
+                        track.set_kicks(kicks);
                         if needs_analysis {
                             track.analysis = AnalysisState::Analyzing;
                         }
@@ -626,6 +621,7 @@ impl QinipApp {
 
     fn request_play(&mut self, index: usize) {
         self.selection.select_only(index);
+        self.scroll_to_selected = true;
 
         if self
             .playlist
@@ -863,6 +859,10 @@ impl QinipApp {
     /// Re-read rekordbox's settings, pick the export file and write the XML.
     /// Returns false (with a status message) if writing failed.
     fn export_rekordbox(&mut self) -> bool {
+        // Tests run on machines with a real rekordbox; never write its file.
+        if cfg!(test) {
+            return true;
+        }
         self.refresh_rekordbox_setup();
         let xml = self.crates.to_xml(env!("CARGO_PKG_VERSION"));
         match rekordbox::write_xml(&self.rb_target.path, &xml) {
@@ -935,7 +935,7 @@ impl QinipApp {
                 let step = |ui: &mut egui::Ui, done: bool, text: &str| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            egui::RichText::new(if done { "✔" } else { "●" })
+                            egui::RichText::new(if done { "✓" } else { "●" })
                                 .color(if done { ok } else { todo })
                                 .strong(),
                         );
@@ -1101,9 +1101,6 @@ impl QinipApp {
 
     fn apply_playlist_sort(&mut self) {
         self.forget_upcoming();
-        // These hold row indices; a reorder would point them at the wrong track.
-        self.confirm_delete = None;
-        self.move_dialog = None;
         let playing_path = self
             .playing_track
             .and_then(|i| self.playlist.tracks.get(i).map(|t| t.path.clone()));
@@ -1134,38 +1131,93 @@ impl QinipApp {
     }
 
     /// Backspace/Delete: remove every selected row (or just the anchor).
-    /// Removes highest index first so the remaining indices stay valid.
     fn remove_selected(&mut self) {
-        let indices = if self.selection.is_empty() {
+        let rows = if self.selection.is_empty() {
             self.selected().into_iter().collect()
         } else {
             self.selection.indices_desc()
         };
-        let count = indices.len();
-        if count == 0 {
-            return;
-        }
-        let first = *indices.last().unwrap_or(&0);
-        for index in indices {
-            self.remove_from_playlist(index);
-        }
-        if count > 1 {
-            self.status_message = format!("Removed {count} tracks from playlist");
-            dev::log(format!("removed {count} tracks from playlist"));
-        }
-        // Land the focus where the removed block started.
-        if !self.playlist.tracks.is_empty() {
-            self.selection
-                .select_only(first.min(self.playlist.tracks.len() - 1));
-        }
+        self.remove_tracks(&rows);
     }
 
-    fn remove_from_playlist(&mut self, index: usize) {
-        let Some(removed) = self.playlist.remove_at(index) else {
-            return;
+    fn remove_tracks(&mut self, rows: &[usize]) {
+        let removed = self.take_rows(rows);
+        self.status_message = match removed.as_slice() {
+            [] => return,
+            [track] => format!("Removed {} from playlist", track.display_label()),
+            tracks => format!("Removed {} tracks from playlist", tracks.len()),
         };
+        dev::log(self.status_message.clone());
+    }
+
+    /// Take rows out of the playlist. When one of them is playing, the next
+    /// track that stays starts, so sorting a folder never goes quiet.
+    fn take_rows(&mut self, rows: &[usize]) -> Vec<TrackEntry> {
+        let mut rows: Vec<usize> = rows.to_vec();
+        rows.sort_unstable();
+        rows.dedup();
+        rows.retain(|&i| i < self.playlist.tracks.len());
+        let Some(&first) = rows.first() else {
+            return Vec::new();
+        };
+        let carry_on = self
+            .row_in_play()
+            .filter(|row| rows.contains(row))
+            .and_then(|row| self.next_staying(row, &rows))
+            .map(|i| self.playlist.tracks[i].path.clone());
+
+        // Highest index first so the remaining indices stay valid.
+        let mut taken: Vec<TrackEntry> = rows.iter().rev().filter_map(|&i| self.take_row(i)).collect();
+        taken.reverse();
+
+        if self.playlist.tracks.is_empty() {
+            self.selection.clear();
+        } else {
+            // Land the focus where the removed block started.
+            self.selection.select_only(first.min(self.playlist.tracks.len() - 1));
+            self.scroll_to_selected = true;
+        }
+        if let Some(index) = carry_on.and_then(|path| self.playlist.index_of(&path)) {
+            self.request_play(index);
+        } else {
+            self.sync_system_media();
+        }
+        taken
+    }
+
+    /// The row being heard, or about to be (still decoding).
+    fn row_in_play(&self) -> Option<usize> {
+        self.pending_play
+            .as_ref()
+            .and_then(|path| self.playlist.index_of(path))
+            .or_else(|| self.playing_track.filter(|_| self.playback.status().is_playing()))
+    }
+
+    /// The track to go on with after `current` when all of `leaving` go.
+    fn next_staying(&self, current: usize, leaving: &[usize]) -> Option<usize> {
+        let len = self.playlist.tracks.len();
+        let stays = |i: &usize| !leaving.contains(i);
+        if self.shuffle {
+            let played = |i: usize| self.history.contains(&self.playlist.tracks[i].path);
+            let pool: Vec<usize> = (0..len).filter(stays).collect();
+            let fresh: Vec<usize> = pool.iter().copied().filter(|&i| !played(i)).collect();
+            let pool = if fresh.is_empty() && self.repeat != RepeatMode::Off { pool } else { fresh };
+            return (!pool.is_empty()).then(|| pool[fastrand::usize(..pool.len())]);
+        }
+        (current + 1..len).find(stays).or_else(|| {
+            (self.repeat != RepeatMode::Off)
+                .then(|| (0..current).find(stays))
+                .flatten()
+        })
+    }
+
+    fn take_row(&mut self, index: usize) -> Option<TrackEntry> {
+        let removed = self.playlist.remove_at(index)?;
         if self.upcoming.as_ref() == Some(&removed.path) {
             self.forget_upcoming();
+        }
+        if self.pending_play.as_ref() == Some(&removed.path) {
+            self.pending_play = None;
         }
         self.history.retain(|p| p != &removed.path);
 
@@ -1181,25 +1233,9 @@ impl QinipApp {
         {
             self.playing_track = Some(playing - 1);
         }
-
         self.selection.after_remove(index);
-        if self.playlist.tracks.is_empty() {
-            self.selection.clear();
-        } else if self.selection.is_empty() {
-            self.selection
-                .select_only(index.min(self.playlist.tracks.len() - 1));
-        }
-
-        if self.confirm_delete == Some(index) {
-            self.confirm_delete = None;
-        } else if let Some(pending) = self.confirm_delete
-            && pending > index
-        {
-            self.confirm_delete = Some(pending - 1);
-        }
-
-        self.status_message = format!("Removed {} from playlist", removed.display_label());
-        dev::log(format!("removed from playlist: {}", removed.path.display()));
+        dev::log(format!("left the playlist: {}", removed.path.display()));
+        Some(removed)
     }
 
     /// Empty the list and stop. Files on disk are untouched.
@@ -1230,24 +1266,30 @@ impl QinipApp {
         self.sync_system_media();
     }
 
-    fn delete_from_disk(&mut self, index: usize) {
-        let Some(path) = self.playlist.tracks.get(index).map(|t| t.path.clone()) else {
-            return;
-        };
-        let label = self.playlist.tracks[index].display_label();
-
-        match std::fs::remove_file(&path) {
-            Ok(()) => {
-                self.remove_from_playlist(index);
-                self.confirm_delete = None;
-                self.status_message = format!("Deleted from disk: {label}");
-                dev::log(format!("deleted from disk: {}", path.display()));
-            }
-            Err(err) => {
-                self.confirm_delete = None;
-                self.status_message = format!("Delete failed: {err}");
+    fn delete_from_disk(&mut self, paths: &[PathBuf]) {
+        self.confirm_delete = None;
+        let mut gone = Vec::new();
+        let mut failed = None;
+        for path in paths {
+            let Some(row) = self.playlist.index_of(path) else {
+                continue;
+            };
+            match std::fs::remove_file(path) {
+                Ok(()) => gone.push(row),
+                Err(err) => failed = Some(err),
             }
         }
+        let gone = self.take_rows(&gone);
+        self.status_message = match (gone.as_slice(), failed) {
+            (_, Some(err)) => format!(
+                "Deleted {} of {} from disk. The rest failed: {err}",
+                gone.len(),
+                paths.len()
+            ),
+            ([track], None) => format!("Deleted from disk: {}", track.display_label()),
+            (tracks, None) => format!("Deleted {} files from disk", tracks.len()),
+        };
+        dev::log(self.status_message.clone());
     }
 
     fn show_move_alert(&mut self, message: impl Into<String>) {
@@ -1256,85 +1298,192 @@ impl QinipApp {
         self.move_dialog = Some(MoveDialog::Alert(message));
     }
 
-    /// The file is at its new place: drop the row (and its caches) here. The
-    /// moved track leaves the playlist on purpose: "move" is how a DJ files a
-    /// keeper away, and the row would otherwise point at a changed path.
-    fn complete_move(&mut self, index: usize, old_path: &Path, new_path: &Path) {
-        let folder_label = new_path
-            .parent()
-            .and_then(|p| p.file_name())
-            .and_then(|s| s.to_str())
-            .unwrap_or("folder");
-        self.last_move_folder = new_path.parent().map(Path::to_path_buf);
-        self.remove_from_playlist(index);
-        self.status_message = format!("Moved to {folder_label} (removed from playlist)");
-        dev::log(format!(
-            "moved {} → {}",
-            old_path.display(),
-            new_path.display()
-        ));
-    }
-
-    /// Rename, or copy-then-delete across volumes (`file_ops::move_file`).
-    fn try_move(&mut self, index: usize, old_path: PathBuf, new_path: PathBuf) {
-        match file_ops::move_file(&old_path, &new_path) {
-            Ok(()) => self.complete_move(index, &old_path, &new_path),
-            Err(err) => self.show_move_alert(format!("Move failed: {err}")),
-        }
-    }
-
-    fn replace_destination_and_move(&mut self, index: usize, old_path: PathBuf, new_path: PathBuf) {
-        if let Err(err) = std::fs::remove_file(&new_path) {
-            self.show_move_alert(format!("Could not replace existing file: {err}"));
-            return;
-        }
-        self.move_dialog = None;
-        self.try_move(index, old_path, new_path);
-    }
-
-    /// "Move to folder…": ask where, then move.
-    fn move_to_folder(&mut self, index: usize) {
+    /// Ask for a folder, then move these rows there.
+    fn move_to_folder(&mut self, rows: &[usize]) {
         let Some(folder) = rfd::FileDialog::new()
-            .set_title("Move track to folder")
+            .set_title("Move to folder")
             .pick_folder()
         else {
             return;
         };
-        self.move_into(index, &folder);
+        self.move_into(rows, &folder);
     }
 
-    /// Move a track into `folder`, asking first when that name is taken there.
-    pub(crate) fn move_into(&mut self, index: usize, folder: &Path) {
-        let Some(old_path) = self.playlist.tracks.get(index).map(|t| t.path.clone()) else {
+    /// M: move the selected tracks to the folder used last, or ask for one.
+    fn move_selected(&mut self) {
+        let Some(index) = self.selected() else {
             return;
         };
-        let Some(file_name) = old_path.file_name().map(|n| n.to_owned()) else {
-            self.show_move_alert("Move failed: invalid path");
-            return;
-        };
+        let rows = self.context_targets(index);
+        match self.last_move_folder.clone() {
+            Some(folder) => self.move_into(&rows, &folder),
+            None => self.move_to_folder(&rows),
+        }
+    }
+
+    /// Move tracks into `folder`. Names that are taken there are asked about
+    /// afterwards, so one clash does not hold up the rest.
+    pub(crate) fn move_into(&mut self, rows: &[usize], folder: &Path) {
         // The remembered folder may be renamed, deleted or on an unplugged drive.
         if !folder.is_dir() {
             self.show_move_alert(format!("Can't find the folder {}.", folder.display()));
             return;
         }
-
-        let new_path = folder.join(&file_name);
-        if new_path == old_path {
-            self.show_move_alert("Already in that folder.");
+        let mut moves = Vec::new();
+        let mut taken = Vec::new();
+        let mut already_there = 0;
+        for &row in rows {
+            let Some(old) = self.playlist.tracks.get(row).map(|t| t.path.clone()) else {
+                continue;
+            };
+            let Some(name) = old.file_name() else {
+                continue;
+            };
+            let new = folder.join(name);
+            if new == old {
+                already_there += 1;
+            } else if new.exists() {
+                taken.push((old, new));
+            } else {
+                moves.push((old, new));
+            }
+        }
+        if moves.is_empty() && taken.is_empty() {
+            if already_there > 0 {
+                self.show_move_alert("Already in that folder.");
+            }
             return;
         }
-        if new_path.exists() {
-            let name = file_name.to_string_lossy();
-            self.status_message = format!("Move blocked: {name} already exists in that folder");
-            self.move_dialog = Some(MoveDialog::NameCollision {
-                index,
-                old_path,
-                new_path,
-            });
-            return;
+        self.move_files(moves);
+        if self.move_dialog.is_none() && !taken.is_empty() {
+            self.move_dialog = Some(MoveDialog::NameCollision(taken));
+        }
+    }
+
+    /// Move the files (`file_ops::move_file`: rename, or copy-then-delete
+    /// across volumes) and take their rows off the list. They leave on
+    /// purpose: "move" is how a DJ files a keeper away.
+    fn move_files(&mut self, moves: Vec<(PathBuf, PathBuf)>) {
+        let mut done: Vec<(usize, PathBuf)> = Vec::new();
+        let mut failed = None;
+        let mut in_playlists = false;
+        for (old, new) in moves {
+            let Some(row) = self.playlist.index_of(&old) else {
+                continue;
+            };
+            // Two selected files can share a name; the first one has it now.
+            let result = if new.exists() {
+                Err(format!("{} is already there", file_label(&new)))
+            } else {
+                file_ops::move_file(&old, &new).map_err(|err| err.to_string())
+            };
+            match result {
+                Ok(()) => {
+                    dev::log(format!("moved {} to {}", old.display(), new.display()));
+                    in_playlists |= self.crates.relocate(&old, &new);
+                    done.push((row, new));
+                }
+                Err(err) => failed = Some(format!("{}: {err}", file_label(&old))),
+            }
         }
 
-        self.try_move(index, old_path, new_path);
+        if let Some((_, new)) = done.first() {
+            self.last_move_folder = new.parent().map(Path::to_path_buf);
+            let folder = self.last_move_folder.as_deref().map(folder_name).unwrap_or_default();
+            done.sort_unstable_by_key(|(row, _)| *row);
+            let rows: Vec<usize> = done.iter().map(|(row, _)| *row).collect();
+            let batch: Vec<MovedTrack> = self
+                .take_rows(&rows)
+                .into_iter()
+                .zip(done)
+                .map(|(track, (_, now_at))| MovedTrack { track, now_at })
+                .collect();
+            self.status_message = match batch.as_slice() {
+                [one] => format!("Moved {} to {folder}", one.track.display_label()),
+                many => format!("Moved {} tracks to {folder}", many.len()),
+            };
+            self.moves.push(batch);
+            if self.moves.len() > UNDO_STEPS {
+                self.moves.remove(0);
+            }
+            if in_playlists {
+                self.export_rekordbox();
+            }
+        }
+        if let Some(err) = failed {
+            self.show_move_alert(format!("Move failed. {err}"));
+        }
+    }
+
+    /// Where the newest move went, for the Undo button.
+    fn last_move_label(&self) -> Option<String> {
+        let batch = self.moves.last()?;
+        let folder = batch.first()?.now_at.parent().map(folder_name)?;
+        Some(match batch.len() {
+            1 => format!("Undo move to {folder}"),
+            n => format!("Undo moving {n} to {folder}"),
+        })
+    }
+
+    /// Put the files of the newest move back where they came from, rows included.
+    pub(crate) fn undo_move(&mut self) {
+        let Some(batch) = self.moves.pop() else {
+            return;
+        };
+        let mut back = Vec::new();
+        let mut failed: Option<String> = None;
+        let mut stuck = Vec::new();
+        let mut in_playlists = false;
+        for moved in batch {
+            let home = moved.track.path.clone();
+            let result = if home.exists() {
+                Err("another file has its old place now".to_string())
+            } else {
+                file_ops::move_file(&moved.now_at, &home).map_err(|err| err.to_string())
+            };
+            match result {
+                Ok(()) => {
+                    in_playlists |= self.crates.relocate(&moved.now_at, &home);
+                    let mut track = moved.track;
+                    // An analysis that was running lost its row; start it again.
+                    if !matches!(track.analysis, AnalysisState::Done | AnalysisState::Failed(_)) {
+                        track.analysis = AnalysisState::Pending;
+                    }
+                    // The folder may have been loaded again in the meantime.
+                    if self.playlist.index_of(&home).is_none() {
+                        self.playlist.put_back(track);
+                    }
+                    back.push(home);
+                }
+                Err(err) => {
+                    failed = Some(format!("{}: {err}", file_label(&moved.now_at)));
+                    stuck.push(moved);
+                }
+            }
+        }
+        if !stuck.is_empty() {
+            self.moves.push(stuck);
+        }
+        self.apply_playlist_sort();
+        self.analyze_pending();
+        let rows: Vec<usize> = back.iter().filter_map(|p| self.playlist.index_of(p)).collect();
+        if let Some((first, rest)) = rows.split_first() {
+            self.selection.select_only(*first);
+            for row in rest {
+                self.selection.toggle(*row);
+            }
+            self.scroll_to_selected = true;
+            self.status_message = match rest.len() {
+                0 => format!("Put {} back", self.playlist.tracks[*first].display_label()),
+                n => format!("Put {} tracks back", n + 1),
+            };
+        }
+        if in_playlists {
+            self.export_rekordbox();
+        }
+        if let Some(err) = failed {
+            self.show_move_alert(format!("Could not undo the move. {err}"));
+        }
     }
 
     fn draw_move_dialog(&mut self, ctx: &egui::Context) {
@@ -1357,38 +1506,49 @@ impl QinipApp {
                         }
                     });
             }
-            MoveDialog::NameCollision {
-                index,
-                old_path,
-                new_path,
-            } => {
-                let file_name = new_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "this file".to_string());
+            MoveDialog::NameCollision(mut clashes) => {
+                let Some((old, new)) = clashes.first().cloned() else {
+                    self.move_dialog = None;
+                    return;
+                };
                 let danger = self.palette.value_failed;
+                let folder = new.parent().map(folder_name).unwrap_or_default();
+                let mut answer = None;
                 egui::Window::new("File already exists")
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .open(&mut open)
                     .show(ctx, |ui| {
-                        ui.label(format!(
-                            "A file named “{file_name}” is already in that folder."
-                        ));
-                        ui.label("The track was not moved and is still in your playlist.");
+                        ui.label(format!("{folder} already has a file named “{}”.", file_label(&new)));
+                        ui.label("This track was not moved and is still in your playlist.");
+                        if clashes.len() > 1 {
+                            ui.label(format!("{} more after this one.", clashes.len() - 1));
+                        }
                         ui.horizontal(|ui| {
-                            if ui.button("Cancel").clicked() {
-                                self.move_dialog = None;
+                            if ui.button("Leave it here").clicked() {
+                                answer = Some(false);
                             }
                             if ui
                                 .button(egui::RichText::new("Replace file in folder").color(danger))
                                 .clicked()
                             {
-                                self.replace_destination_and_move(index, old_path, new_path);
+                                answer = Some(true);
                             }
                         });
                     });
+                if let Some(replace) = answer {
+                    clashes.remove(0);
+                    self.move_dialog =
+                        (!clashes.is_empty()).then_some(MoveDialog::NameCollision(clashes));
+                    if replace {
+                        match std::fs::remove_file(&new) {
+                            Ok(()) => self.move_files(vec![(old, new)]),
+                            Err(err) => self
+                                .show_move_alert(format!("Could not replace existing file: {err}")),
+                        }
+                    }
+                }
             }
         }
 
@@ -1398,57 +1558,59 @@ impl QinipApp {
     }
 
     /// Drop the tagged BPM/key (and any earlier result) and analyze again.
-    fn reanalyze_track(&mut self, index: usize) {
-        let Some(track) = self.playlist.tracks.get_mut(index) else {
-            return;
-        };
-        track.mark_for_reanalysis();
-        let path = track.path.clone();
-        let label = track.display_label();
-
-        if let Some(audio) = self.audio_cache.get(&path).map(Arc::clone) {
-            if let Some(track) = self.playlist.tracks.get_mut(index) {
+    fn reanalyze_tracks(&mut self, rows: &[usize]) {
+        for &index in rows {
+            let Some(track) = self.playlist.tracks.get_mut(index) else {
+                continue;
+            };
+            track.mark_for_reanalysis();
+            let path = track.path.clone();
+            if let Some(audio) = self.audio_cache.get(&path).map(Arc::clone) {
                 track.analysis = AnalysisState::Analyzing;
-            }
-            self.spawn_analysis(path, audio);
-        } else {
-            if let Some(track) = self.playlist.tracks.get_mut(index) {
+                self.spawn_analysis(path, audio);
+            } else {
                 track.analysis = AnalysisState::Loading;
+                self.worker.enqueue(WorkerJob::LoadTrack {
+                    path,
+                    autoplay: false,
+                });
             }
-            self.worker.enqueue(WorkerJob::LoadTrack {
-                path,
-                autoplay: false,
-            });
         }
-        self.status_message = format!("Re-analyzing {label}…");
-        dev::log(format!("re-analyze #{index}"));
+        self.status_message = match rows {
+            [row] => format!("Re-analyzing {}…", self.playlist.tracks[*row].display_label()),
+            rows => format!("Re-analyzing {} tracks…", rows.len()),
+        };
     }
 
-    fn write_tags_for(&mut self, index: usize) {
-        let Some(track) = self.playlist.tracks.get(index) else {
-            return;
-        };
-        let path = track.path.clone();
-        let label = track.display_label();
-        let (Some(bpm), Some(key)) = (track.bpm, track.key.clone()) else {
-            self.status_message =
-                "Write tags needs BPM and Key — wait for analysis to finish.".to_string();
-            return;
-        };
-
-        match tags::write_analysis_tags(&path, bpm, &key) {
-            Ok(true) => {
-                self.status_message = format!("Wrote missing BPM/Key tags to {label}");
-                dev::log(format!("wrote tags: {}", path.display()));
-            }
-            Ok(false) => {
-                self.status_message =
-                    format!("BPM/Key tags already present on {label} — left intact");
-            }
-            Err(err) => {
-                self.status_message = format!("Tag write failed: {err}");
+    fn write_tags_for(&mut self, rows: &[usize]) {
+        let (mut wrote, mut had_them, mut not_ready) = (0, 0, 0);
+        let mut failed = None;
+        for track in rows.iter().filter_map(|&i| self.playlist.tracks.get(i)) {
+            let (Some(bpm), Some(key)) = (track.bpm, &track.key) else {
+                not_ready += 1;
+                continue;
+            };
+            match tags::write_analysis_tags(&track.path, bpm, key) {
+                Ok(true) => wrote += 1,
+                Ok(false) => had_them += 1,
+                Err(err) => failed = Some(err),
             }
         }
+        let mut parts = Vec::new();
+        if wrote > 0 {
+            parts.push(format!("Wrote BPM/Key tags to {wrote} file{}", plural(wrote)));
+        }
+        if had_them > 0 {
+            parts.push(format!("{had_them} already had them"));
+        }
+        if not_ready > 0 {
+            parts.push(format!("{not_ready} still being analyzed"));
+        }
+        if let Some(err) = failed {
+            parts.push(format!("tag write failed: {err}"));
+        }
+        self.status_message = format!("{}.", parts.join(", "));
+        dev::log(self.status_message.clone());
     }
 
     fn toggle_playback(&mut self) {
@@ -1471,14 +1633,9 @@ impl QinipApp {
         let _ = self.playback.clear_loop();
     }
 
-    /// Seconds from 0:00 to the first beat of the current track (0 if unknown).
-    fn current_beat_offset(&self) -> f64 {
-        let index = self.playing_track.or(self.selected());
-        index
-            .and_then(|i| self.playlist.tracks.get(i))
-            .and_then(|t| t.beat_offset_secs)
-            .map(f64::from)
-            .unwrap_or(0.0)
+    fn current_beats(&self) -> Option<&BeatGrid> {
+        let index = self.playing_track.or(self.selected())?;
+        self.playlist.tracks.get(index).map(|t| &t.beats)
     }
 
     fn current_bpm(&self) -> Option<f32> {
@@ -1499,10 +1656,15 @@ impl QinipApp {
         };
 
         let position = self.playback.status().position_secs();
-        let beat_secs = 60.0 / bpm as f64;
-        // Snap to the beat grid Qinip heard, not to 0:00.
-        let offset = self.current_beat_offset();
-        let start = (((position - offset) / beat_secs).floor() * beat_secs + offset).max(0.0);
+        // Start on the beat being heard: on the kick, where there is one.
+        let heard = self.playback.status().heard_secs();
+        let Some((start, beat_secs)) = self.current_beats().and_then(|grid| {
+            let start = grid.beat_before(heard).or_else(|| grid.beat_after(heard))?;
+            Some((start, grid.beat_secs()))
+        }) else {
+            self.status_message = "Loop needs the beats — wait for analysis.".to_string();
+            return;
+        };
         let end = start + beat_secs * beats as f64;
 
         let duration = self.playback.status().duration_secs();
@@ -1665,29 +1827,98 @@ impl QinipApp {
         if ctx.text_edit_focused() {
             return;
         }
-        let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
-        // macOS delete-key often arrives as Backspace; Delete covers Windows/Linux.
-        let remove = ctx.input(|i| {
-            i.key_pressed(egui::Key::Backspace) || i.key_pressed(egui::Key::Delete)
-        });
+        let pressed = |key| ctx.input(|i| i.key_pressed(key));
         // `command` is Cmd on macOS and Ctrl elsewhere.
-        let select_all = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
-        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let command = ctx.input(|i| i.modifiers.command);
 
-        if enter && let Some(index) = self.selected() {
+        // A question on screen gets the keyboard to itself.
+        if self.confirm_delete.is_some() || self.move_dialog.is_some() {
+            if pressed(egui::Key::Escape) {
+                self.confirm_delete = None;
+                self.move_dialog = None;
+            }
+            return;
+        }
+        if ctx.any_popup_open() {
+            return;
+        }
+
+        // A slider or button keeps the keyboard after a click, and would take
+        // Space and the arrows. Only Tab should hand those over.
+        if ctx.input(|i| i.pointer.any_released())
+            && let Some(id) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        let on_widget = ctx.memory(|m| m.focused()).is_some();
+
+        if command {
+            if pressed(egui::Key::A) {
+                self.select_all_tracks();
+            }
+            if pressed(egui::Key::Z) {
+                self.undo_move();
+            }
+            return;
+        }
+        if pressed(egui::Key::Escape)
+            && self.selection.len() > 1
+            && let Some(anchor) = self.selected()
+        {
+            // Collapse a multi-selection back to just the anchor.
+            self.selection.select_only(anchor);
+        }
+        // macOS delete-key often arrives as Backspace; Delete covers Windows/Linux.
+        if pressed(egui::Key::Backspace) || pressed(egui::Key::Delete) {
+            self.remove_selected();
+        }
+        if pressed(egui::Key::M) {
+            self.move_selected();
+        }
+        if on_widget {
+            return;
+        }
+        if pressed(egui::Key::Enter)
+            && let Some(index) = self.selected()
+        {
             self.request_play(index);
         }
-        if select_all {
-            self.select_all_tracks();
+        if pressed(egui::Key::Space) {
+            self.toggle_playback();
         }
-        if escape && self.selection.len() > 1 {
-            // Collapse a multi-selection back to just the anchor.
-            if let Some(anchor) = self.selected() {
-                self.selection.select_only(anchor);
-            }
+        if pressed(egui::Key::ArrowUp) {
+            self.step_selection(-1);
         }
-        if remove {
-            self.remove_selected();
+        if pressed(egui::Key::ArrowDown) {
+            self.step_selection(1);
+        }
+        if pressed(egui::Key::ArrowLeft) {
+            self.seek_relative(-10.0);
+        }
+        if pressed(egui::Key::ArrowRight) {
+            self.seek_relative(10.0);
+        }
+    }
+
+    /// Up/Down: go to the row above or below. While music plays, that track
+    /// plays; otherwise it is only selected.
+    fn step_selection(&mut self, by: isize) {
+        let len = self.playlist.tracks.len();
+        if len == 0 {
+            return;
+        }
+        let index = match self.selected() {
+            Some(row) => row.saturating_add_signed(by).min(len - 1),
+            None => 0,
+        };
+        if self.selected() == Some(index) && self.selection.len() == 1 {
+            return;
+        }
+        if self.row_in_play().is_some() {
+            self.request_play(index);
+        } else {
+            self.select_track(index);
+            self.scroll_to_selected = true;
         }
     }
 
@@ -1788,6 +2019,7 @@ impl QinipApp {
 
         self.playing_track = Some(next);
         self.selection.select_only(next);
+        self.scroll_to_selected = true;
         self.last_listen_at = None;
         self.autoplay_preloaded = false;
         self.clear_loop();
@@ -1841,9 +2073,11 @@ impl QinipApp {
     }
 
     fn draw_eq_knobs(&mut self, ui: &mut egui::Ui) {
+        // Side by side when it fits, else the transport goes on its own row.
+        let side_by_side = ui.available_width() >= CONTROLS_WIDTH;
         ui.horizontal(|ui| {
             ui.label("EQ");
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
             let mut changed = false;
             let mut gains = [
@@ -1857,12 +2091,12 @@ impl QinipApp {
                 let (r, g, b) = *color;
                 let knob_color = egui::Color32::from_rgb(r, g, b);
 
-                ui.allocate_ui(egui::vec2(58.0, 88.0), |ui| {
+                ui.allocate_ui(egui::vec2(56.0, 88.0), |ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            egui::RichText::new(*label)
-                                .color(knob_color)
-                                .small(),
+                            // The ring has the band's colour; as text it is
+                            // unreadable on a light panel.
+                            egui::RichText::new(*label).small(),
                         );
                         if eq_knob(ui, gain, knob_color).changed() {
                             changed = true;
@@ -1881,9 +2115,14 @@ impl QinipApp {
                 let _ = self.playback.set_eq(self.eq);
             }
 
-            ui.separator();
-            self.draw_transport_controls(ui);
+            if side_by_side {
+                ui.separator();
+                self.draw_transport_controls(ui);
+            }
         });
+        if !side_by_side {
+            self.draw_transport_controls(ui);
+        }
     }
 
     fn draw_transport_controls(&mut self, ui: &mut egui::Ui) {
@@ -1955,63 +2194,50 @@ impl QinipApp {
 
                 ui.separator();
 
-                let position = self.playback.status().position_secs();
-                tempo_indicator(
-                    ui,
-                    position - self.current_beat_offset(),
-                    self.current_bpm(),
-                    &self.palette,
-                );
-
-                ui.separator();
-                self.draw_volume(ui);
+                let heard = self.playback.status().heard_secs();
+                let glow = match self.current_beats() {
+                    Some(beats) if playing => beats.glow(heard),
+                    _ => 0.0,
+                };
+                tempo_indicator(ui, glow, self.current_bpm(), &self.palette);
             });
         });
     }
 
     /// Speaker button (mute toggle) + volume fader with a percentage readout.
     fn draw_volume(&mut self, ui: &mut egui::Ui) {
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new("Volume").small().weak());
-            ui.horizontal(|ui| {
-                let muted = self.volume <= 0.001;
-                let icon = if muted { "🔇" } else { "🔊" };
-                let mut changed = false;
-                if ui
-                    .button(icon)
-                    .on_hover_text(if muted { "Unmute" } else { "Mute" })
-                    .clicked()
-                {
-                    if muted {
-                        self.volume = if self.volume_before_mute > 0.001 {
-                            self.volume_before_mute
-                        } else {
-                            0.85
-                        };
-                    } else {
-                        self.volume_before_mute = self.volume;
-                        self.volume = 0.0;
-                    }
-                    changed = true;
-                }
+        let muted = self.volume <= 0.001;
+        let icon = if muted { "🔇" } else { "🔊" };
+        let mut changed = false;
+        if ui
+            .button(icon)
+            .on_hover_text(if muted { "Unmute" } else { "Mute" })
+            .clicked()
+        {
+            if muted {
+                self.volume = if self.volume_before_mute > 0.001 {
+                    self.volume_before_mute
+                } else {
+                    0.85
+                };
+            } else {
+                self.volume_before_mute = self.volume;
+                self.volume = 0.0;
+            }
+            changed = true;
+        }
 
-                ui.spacing_mut().slider_width = 120.0;
-                if ui
-                    .add(
-                        egui::Slider::new(&mut self.volume, 0.0..=1.0)
-                            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
-                            .trailing_fill(true),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-
-                if changed {
-                    let _ = self.playback.set_volume(self.volume);
-                }
-            });
-        });
+        ui.spacing_mut().slider_width = 120.0;
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut self.volume, 0.0..=1.0)
+                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                    .trailing_fill(true),
+            )
+            .changed();
+        if changed {
+            let _ = self.playback.set_volume(self.volume);
+        }
     }
 
     fn draw_waveform(&mut self, ui: &mut egui::Ui) {
@@ -2115,82 +2341,6 @@ impl QinipApp {
                 self.seek_from_waveform_click(fraction);
             }
     }
-
-    fn draw_title_cell(&self, ui: &mut egui::Ui, index: usize, width: f32) -> egui::Response {
-        let track = &self.playlist.tracks[index];
-        let selected = self.selection.contains(index);
-        let is_anchor = self.selected() == Some(index);
-        let playing = self.playing_track == Some(index);
-        let label = if playing {
-            format!("▶ {}", track.title)
-        } else {
-            track.title.clone()
-        };
-
-        let fill = match &track.analysis {
-            AnalysisState::Failed(_) => self.palette.fill_failed,
-            AnalysisState::Done => self.palette.fill_done,
-            AnalysisState::Loading | AnalysisState::Analyzing => self.palette.fill_busy,
-            AnalysisState::Pending => self.palette.fill_pending,
-        };
-
-        let progress = track.analysis_progress();
-        let animate = matches!(
-            track.analysis,
-            AnalysisState::Loading | AnalysisState::Analyzing
-        );
-
-        let desired = egui::vec2(width, 22.0);
-        let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::CLICK);
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 3.0, self.palette.row_bg);
-        let filled = egui::Rect::from_min_size(
-            rect.min,
-            egui::vec2(rect.width() * progress, rect.height()),
-        );
-        painter.rect_filled(filled, 3.0, fill);
-
-        if selected {
-            // Members of a multi-selection get an amber wash; the anchor row
-            // keeps the crisp white outline so the focused track stays obvious.
-            let accent = self.palette.accent;
-            painter.rect_filled(rect, 3.0, accent.gamma_multiply(0.18));
-            let (stroke_w, stroke_color) = if is_anchor {
-                (1.5, self.palette.focus_outline)
-            } else {
-                (1.0, accent)
-            };
-            painter.rect_stroke(
-                rect,
-                3.0,
-                egui::Stroke::new(stroke_w, stroke_color),
-                egui::StrokeKind::Inside,
-            );
-        }
-
-        if animate {
-            let pulse = ((ui.input(|i| i.time) as f32 * 3.0).sin() * 0.5 + 0.5) * 40.0;
-            painter.rect_stroke(
-                rect,
-                3.0,
-                egui::Stroke::new(1.0, self.palette.text_weak.gamma_multiply(0.7 + pulse / 133.0)),
-                egui::StrokeKind::Outside,
-            );
-        }
-
-        painter.text(
-            rect.left_center() + egui::vec2(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(13.0),
-            self.palette.row_text,
-        );
-
-        response
-            .on_hover_text(track.filename_label())
-    }
 }
 
 impl eframe::App for QinipApp {
@@ -2233,7 +2383,14 @@ impl eframe::App for QinipApp {
         if status.is_playing() {
             self.seek_slider = status.position_secs();
             self.sync_system_media();
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            // Draw a frame right on the next beat, or the light is up to a
+            // frame late. In between, often enough for a smooth fade.
+            let heard = status.heard_secs();
+            let until_beat = self
+                .current_beats()
+                .and_then(|beats| beats.beat_after(heard))
+                .map_or(f64::INFINITY, |beat| beat - heard + 0.001);
+            ctx.request_repaint_after(Duration::from_secs_f64(until_beat.min(1.0 / 30.0)));
         } else if self.autoplay && self.playing_track.is_some() {
             // Keep polling near track boundaries so gapless preload/swap is timely.
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
@@ -2250,49 +2407,40 @@ impl eframe::App for QinipApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let status = self.playback.status();
 
-        if let Some(index) = self.confirm_delete {
-            let label = self
-                .playlist
-                .tracks
-                .get(index)
-                .map(|t| t.display_label())
-                .unwrap_or_else(|| "this track".to_string());
-            let path_display = self
-                .playlist
-                .tracks
-                .get(index)
-                .map(|t| t.path.display().to_string())
-                .unwrap_or_default();
-
+        if let Some(paths) = self.confirm_delete.clone() {
+            let danger = self.palette.value_failed;
             let mut open = true;
-            egui::Window::new("Delete from disk?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .open(&mut open)
-                .show(ui.ctx(), |ui| {
-                    ui.label(format!("Permanently delete:\n{label}"));
-                    ui.label(
-                        egui::RichText::new(&path_display)
-                            .small()
-                            .weak(),
-                    );
-                    ui.label(
-                        egui::RichText::new("This cannot be undone.")
-                            .color(egui::Color32::LIGHT_RED),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            self.confirm_delete = None;
-                        }
-                        if ui
-                            .button(egui::RichText::new("Delete file").color(egui::Color32::RED))
-                            .clicked()
-                        {
-                            self.delete_from_disk(index);
-                        }
-                    });
+            egui::Window::new(match paths.len() {
+                1 => "Delete from disk?".to_string(),
+                n => format!("Delete {n} files from disk?"),
+            })
+            .id(egui::Id::new("confirm_delete"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ui.ctx(), |ui| {
+                const SHOWN: usize = 8;
+                for path in paths.iter().take(SHOWN) {
+                    ui.label(file_label(path)).on_hover_text(path.display().to_string());
+                }
+                if paths.len() > SHOWN {
+                    ui.label(format!("and {} more", paths.len() - SHOWN));
+                }
+                ui.label(egui::RichText::new("This cannot be undone.").color(danger));
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.confirm_delete = None;
+                    }
+                    let label = match paths.len() {
+                        1 => "Delete file".to_string(),
+                        n => format!("Delete {n} files"),
+                    };
+                    if ui.button(egui::RichText::new(label).color(danger)).clicked() {
+                        self.delete_from_disk(&paths);
+                    }
                 });
+            });
             if !open {
                 self.confirm_delete = None;
             }
@@ -2319,7 +2467,8 @@ impl eframe::App for QinipApp {
                     ui.add_space(6.0);
                     ui.label(
                         "Tempo and key detection are Qinip's own. Built with egui, cpal, \
-                         symphonia, souvlaki and other open-source crates; their licenses \
+                         symphonia, souvlaki and other open-source crates, and set in the \
+                         Inter typeface; their licenses \
                          are in THIRD_PARTY_LICENSES.html next to the app (inside the .app \
                          on macOS) and in the source repository.",
                     );
@@ -2386,7 +2535,17 @@ impl eframe::App for QinipApp {
                     self.show_about = true;
                 }
 
-                ui.label(&self.status_message);
+                if let Some(label) = self.last_move_label()
+                    && ui
+                        .button(label)
+                        .on_hover_text(if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" })
+                        .clicked()
+                {
+                    self.undo_move();
+                }
+
+                ui.add(egui::Label::new(&self.status_message).truncate())
+                    .on_hover_text(&self.status_message);
 
                 if dev::enabled() {
                     ui.label(
@@ -2407,6 +2566,9 @@ impl eframe::App for QinipApp {
                     format_clock(duration)
                 ));
 
+                // The volume sits at the right end; seeking gets what is left.
+                let seek_width = ui.available_width() - VOLUME_WIDTH;
+                ui.spacing_mut().slider_width = seek_width.max(100.0);
                 let mut seek = self.seek_slider;
                 let response = ui.add(
                     egui::Slider::new(&mut seek, 0.0..=duration.max(0.001))
@@ -2417,7 +2579,7 @@ impl eframe::App for QinipApp {
                     self.seek_slider = seek;
                     let _ = self.playback.seek_secs(seek);
                 }
-
+                self.draw_volume(ui);
             });
         });
 
@@ -2425,458 +2587,28 @@ impl eframe::App for QinipApp {
             self.draw_waveform(ui);
             ui.separator();
 
-            ui.heading("Playlist");
-            ui.label(
-                egui::RichText::new(
-                    "Click = select · Double-click / Enter = play · Header click = sort (▲/▼/off) · Drag header edge = resize column · Right-click = more",
-                )
-                .small()
-                .weak(),
-            );
-            ui.separator();
+            ui.horizontal(|ui| {
+                ui.heading("Playlist");
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(
+                            "Space play/pause · ↑↓ track · ←→ 10 s · M move to last folder · Backspace remove · Right-click for more",
+                        )
+                        .small()
+                        .weak(),
+                    )
+                    .truncate(),
+                );
+            });
 
             if self.playlist.tracks.is_empty() {
+                ui.separator();
                 ui.label("Drop a folder of MP3s here, or use Load Folder.");
                 return;
             }
-
-            let mut pending_select = None;
-            let mut pending_play = None;
-            let mut pending_remove = None;
-            let mut pending_delete = None;
-            let mut pending_move = None;
-            let mut pending_move_last = None;
-            let mut pending_tags = None;
-            let mut pending_reanalyze = None;
-            let mut pending_open_folder = None;
-            // (row, Some(playlist) | None = new playlist)
-            let mut pending_rb: Option<(usize, Option<String>)> = None;
-            let crate_names = self.crates.names();
-            let mut pending_sort: Option<SortColumn> = None;
-
-            let avail = ui.available_width();
-            let spacing = 12.0;
-            let sort_state = self.playlist_sort;
-            let mut cols = self.playlist_columns.clone();
-            let title_w = cols.title_width(avail, spacing);
-
-            egui::ScrollArea::both()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_min_width(avail);
-                    egui::Grid::new("playlist_grid")
-                        .num_columns(8)
-                        .spacing([spacing, 6.0])
-                        .striped(true)
-                        .min_col_width(36.0)
-                        .show(ui, |ui| {
-                            let track_hdr = draw_column_header(
-                                ui,
-                                "#",
-                                cols.track_num,
-                                SortColumn::TrackNumber,
-                                sort_state,
-                            );
-                            if track_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::TrackNumber);
-                            }
-                            cols.track_num = track_hdr.width;
-
-                            let artist_hdr = draw_column_header(
-                                ui,
-                                "Artist",
-                                cols.artist,
-                                SortColumn::Artist,
-                                sort_state,
-                            );
-                            if artist_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Artist);
-                            }
-                            cols.artist = artist_hdr.width;
-
-                            let title_hdr = draw_column_header(
-                                ui,
-                                "Title",
-                                title_w,
-                                SortColumn::Title,
-                                sort_state,
-                            );
-                            if title_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Title);
-                            }
-                            cols.title = title_hdr.width.max(120.0);
-                            let title_w = cols.title_width(avail, spacing).max(cols.title);
-
-                            let dur_hdr = draw_column_header(
-                                ui,
-                                "Duration",
-                                cols.duration,
-                                SortColumn::Duration,
-                                sort_state,
-                            );
-                            if dur_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Duration);
-                            }
-                            cols.duration = dur_hdr.width;
-
-                            let bpm_hdr = draw_column_header(
-                                ui,
-                                "BPM",
-                                cols.bpm,
-                                SortColumn::Bpm,
-                                sort_state,
-                            );
-                            if bpm_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Bpm);
-                            }
-                            cols.bpm = bpm_hdr.width;
-
-                            let key_hdr = draw_column_header(
-                                ui,
-                                "Key",
-                                cols.key,
-                                SortColumn::Key,
-                                sort_state,
-                            );
-                            if key_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Key);
-                            }
-                            cols.key = key_hdr.width;
-
-                            let cam_hdr = draw_column_header(
-                                ui,
-                                "Camelot",
-                                cols.camelot,
-                                SortColumn::Camelot,
-                                sort_state,
-                            );
-                            if cam_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Camelot);
-                            }
-                            cols.camelot = cam_hdr.width;
-
-                            let played_hdr = draw_column_header(
-                                ui,
-                                "Played",
-                                cols.played,
-                                SortColumn::Played,
-                                sort_state,
-                            );
-                            if played_hdr.sort_clicked {
-                                pending_sort = Some(SortColumn::Played);
-                            }
-                            cols.played = played_hdr.width;
-
-                            ui.end_row();
-
-                            // Folder separators: only meaningful in load-order view
-                            // (sorting interleaves folders), and only worth the noise
-                            // when more than one source is loaded.
-                            let show_groups =
-                                sort_state.is_none() && self.playlist.distinct_source_count() > 1;
-                            let mut prev_source: Option<Option<&Path>> = None;
-
-                            for index in 0..self.playlist.tracks.len() {
-                                let track = &self.playlist.tracks[index];
-
-                                if show_groups {
-                                    let source = track.source_folder.as_deref();
-                                    if prev_source != Some(source) {
-                                        let count = self
-                                            .playlist
-                                            .tracks
-                                            .iter()
-                                            .filter(|t| t.source_folder.as_deref() == source)
-                                            .count();
-                                        draw_folder_header(ui, source, count);
-                                        ui.end_row();
-                                        prev_source = Some(source);
-                                    }
-                                }
-
-                                playlist_cell_label(ui, track.track_number_label(), cols.track_num);
-                                playlist_cell_label(ui, &track.artist, cols.artist);
-
-                                let response = self.draw_title_cell(ui, index, title_w);
-                                if response.double_clicked() {
-                                    pending_play = Some(index);
-                                } else if response.clicked() {
-                                    let modifiers = ui.input(|i| i.modifiers);
-                                    pending_select = Some((index, modifiers));
-                                }
-                                response.context_menu(|ui| {
-                                    if ui.button("Play").clicked() {
-                                        pending_play = Some(index);
-                                        ui.close();
-                                    }
-                                    if ui.button("Remove from playlist").clicked() {
-                                        pending_remove = Some(index);
-                                        ui.close();
-                                    }
-                                    ui.separator();
-                                    let multi = self.selection.contains(index)
-                                        && self.selection.len() > 1;
-                                    let rb_label = if multi {
-                                        format!("Add {} selected to Rekordbox playlist", self.selection.len())
-                                    } else {
-                                        "Add to Rekordbox playlist".to_string()
-                                    };
-                                    ui.menu_button(rb_label, |ui| {
-                                        for name in &crate_names {
-                                            if ui.button(name).clicked() {
-                                                pending_rb = Some((index, Some(name.clone())));
-                                                ui.close();
-                                            }
-                                        }
-                                        if !crate_names.is_empty() {
-                                            ui.separator();
-                                        }
-                                        if ui.button("New playlist…").clicked() {
-                                            pending_rb = Some((index, None));
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.separator();
-                                    if ui.button("Open enclosing folder").clicked() {
-                                        pending_open_folder = Some(index);
-                                        ui.close();
-                                    }
-                                    ui.separator();
-                                    if let Some(folder) = &self.last_move_folder
-                                        && ui
-                                            .button(format!("Move to “{}”", folder_name(folder)))
-                                            .on_hover_text(folder.display().to_string())
-                                            .clicked()
-                                    {
-                                        pending_move_last = Some((index, folder.clone()));
-                                        ui.close();
-                                    }
-                                    if ui.button("Move to folder…").clicked() {
-                                        pending_move = Some(index);
-                                        ui.close();
-                                    }
-                                    if ui.button("Write BPM/Key tags").clicked() {
-                                        pending_tags = Some(index);
-                                        ui.close();
-                                    }
-                                    if ui
-                                        .button("Re-analyze BPM/Key")
-                                        .on_hover_text(
-                                            "Ignore the BPM/key stored in the file and let Qinip listen again.",
-                                        )
-                                        .clicked()
-                                    {
-                                        pending_reanalyze = Some(index);
-                                        ui.close();
-                                    }
-                                    ui.separator();
-                                    if ui
-                                        .button(
-                                            egui::RichText::new("Delete from disk…")
-                                                .color(egui::Color32::LIGHT_RED),
-                                        )
-                                        .clicked()
-                                    {
-                                        pending_delete = Some(index);
-                                        ui.close();
-                                    }
-                                });
-
-                                let track = &self.playlist.tracks[index];
-                                let source_label = track.analysis_source_label();
-                                playlist_cell_label(ui, track.duration_label(), cols.duration);
-
-                                let value_color = match &track.analysis {
-                                    AnalysisState::Failed(_) => self.palette.value_failed,
-                                    AnalysisState::Done => self.palette.value_done,
-                                    AnalysisState::Loading | AnalysisState::Analyzing => {
-                                        self.palette.value_busy
-                                    }
-                                    AnalysisState::Pending => self.palette.value_pending,
-                                };
-
-                                playlist_cell_rich(ui, track.bpm_label(), cols.bpm, value_color)
-                                    .on_hover_text(source_label);
-                                playlist_cell_rich(ui, track.key_label(), cols.key, value_color)
-                                    .on_hover_text(source_label);
-                                playlist_cell_rich(ui, track.camelot_label(), cols.camelot, value_color)
-                                    .on_hover_text(source_label);
-                                playlist_cell_label(
-                                    ui,
-                                    if track.played { "✓" } else { "—" },
-                                    cols.played,
-                                );
-                                ui.end_row();
-                            }
-                        });
-                });
-
-            self.playlist_columns = cols;
-
-            if let Some(column) = pending_sort {
-                self.cycle_sort_for_column(column);
-            }
-            if let Some(index) = pending_play {
-                self.request_play(index);
-            } else if let Some((index, modifiers)) = pending_select {
-                self.click_track(index, modifiers);
-            }
-            if let Some(index) = pending_remove {
-                self.remove_from_playlist(index);
-            }
-            if let Some(index) = pending_delete {
-                self.select_track(index);
-                self.confirm_delete = Some(index);
-            }
-            if let Some(index) = pending_move {
-                self.move_to_folder(index);
-            }
-            if let Some((index, folder)) = pending_move_last {
-                self.move_into(index, &folder);
-            }
-            if let Some(index) = pending_tags {
-                self.write_tags_for(index);
-            }
-            if let Some(index) = pending_reanalyze {
-                self.reanalyze_track(index);
-            }
-            if let Some((index, choice)) = pending_rb {
-                let paths: Vec<PathBuf> = self
-                    .context_targets(index)
-                    .into_iter()
-                    .filter_map(|i| self.playlist.tracks.get(i).map(|t| t.path.clone()))
-                    .collect();
-                match choice {
-                    Some(name) => self.add_to_crate(&name, &paths),
-                    None => self.rb_new = Some(("Qinip picks".to_string(), paths)),
-                }
-            }
-            if let Some(index) = pending_open_folder {
-                self.open_track_folder(index);
-            }
+            self.draw_playlist(ui);
         });
     }
-}
-
-struct ColumnHeaderResult {
-    sort_clicked: bool,
-    width: f32,
-}
-
-/// A group header row for one source folder (or the loose-files group).
-/// egui's Grid has no colspan, so the label sits in the first cell and the
-/// caller ends the row; the amber rule underneath reads as a separator.
-fn draw_folder_header(ui: &mut egui::Ui, source: Option<&Path>, count: usize) {
-    let amber = ui.visuals().warn_fg_color;
-    let name = match source {
-        Some(folder) => Playlist::source_folder_label(folder),
-        None => "Dropped files".to_string(),
-    };
-    let text = format!("📁 {name}  ·  {count}");
-    let full_path = source.map(|p| p.display().to_string()).unwrap_or_default();
-
-    let resp = ui.add(
-        egui::Label::new(egui::RichText::new(text).color(amber).strong())
-            .selectable(false)
-            .wrap_mode(egui::TextWrapMode::Extend),
-    );
-    if !full_path.is_empty() {
-        resp.on_hover_text(full_path);
-    }
-}
-
-/// Click the label to cycle sort (asc → desc → none). Drag the right edge to resize.
-fn draw_column_header(
-    ui: &mut egui::Ui,
-    label: &str,
-    width: f32,
-    column: SortColumn,
-    active_sort: Option<(SortColumn, SortDirection)>,
-) -> ColumnHeaderResult {
-    let total_w = width + 6.0;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, 20.0), egui::Sense::hover());
-    let label_rect = egui::Rect::from_min_size(rect.min, egui::vec2(width, rect.height()));
-    let resize_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + width, rect.top()),
-        egui::vec2(6.0, rect.height()),
-    );
-
-    let text = sort_header_label(label, column, active_sort);
-    let label_resp = ui.interact(label_rect, ui.id().with(label).with(column), egui::Sense::click());
-    let sort_clicked = label_resp.clicked();
-    let _ = label_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let is_sorted = active_sort.is_some_and(|(col, _)| col == column);
-    let header_color = if is_sorted {
-        ui.visuals().warn_fg_color
-    } else {
-        ui.visuals().text_color()
-    };
-    ui.painter().text(
-        label_rect.left_center() + egui::vec2(0.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        text,
-        egui::FontId::proportional(13.0),
-        header_color,
-    );
-
-    let resize_resp = ui.interact(resize_rect, ui.id().with(label).with("resize"), egui::Sense::drag());
-    let resize_delta = resize_resp.drag_delta();
-    let _ = resize_resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-    ui.painter().line_segment(
-        [
-            egui::pos2(resize_rect.center().x, resize_rect.top() + 2.0),
-            egui::pos2(resize_rect.center().x, resize_rect.bottom() - 2.0),
-        ],
-        egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
-    );
-
-    let mut new_width = width;
-    if resize_delta.x != 0.0 {
-        new_width = (width + resize_delta.x).clamp(36.0, 600.0);
-    }
-
-    ColumnHeaderResult {
-        sort_clicked,
-        width: new_width,
-    }
-}
-
-fn sort_header_label(
-    label: &str,
-    column: SortColumn,
-    active_sort: Option<(SortColumn, SortDirection)>,
-) -> String {
-    match active_sort {
-        Some((col, SortDirection::Asc)) if col == column => format!("{label} ▲"),
-        Some((col, SortDirection::Desc)) if col == column => format!("{label} ▼"),
-        _ => label.to_string(),
-    }
-}
-
-fn playlist_cell_label(ui: &mut egui::Ui, text: impl AsRef<str>, width: f32) {
-    let resp = ui.add(
-        egui::Label::new(text.as_ref())
-            .selectable(false)
-            .truncate()
-            .sense(egui::Sense::click()),
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let _ = width;
-}
-
-fn playlist_cell_rich(
-    ui: &mut egui::Ui,
-    text: String,
-    width: f32,
-    color: egui::Color32,
-) -> egui::Response {
-    let _ = width;
-    ui.add(
-        egui::Label::new(egui::RichText::new(text).color(color))
-            .selectable(false)
-            .sense(egui::Sense::click()),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Load the app window icon from the bundled PNG/JPEG asset.
@@ -3025,6 +2757,44 @@ impl QinipApp {
 
     pub(crate) fn request_play_index(&mut self, index: usize) {
         self.request_play(index);
+    }
+
+    /// Make this row count as playing (the test engine has no output).
+    pub(crate) fn pretend_playing(&mut self, index: usize) {
+        self.playing_track = Some(index);
+        self.playback.pretend_playing();
+    }
+
+    /// Give a row a waveform, which brings up the EQ and the transport.
+    pub(crate) fn pretend_decoded(&mut self, index: usize) {
+        let path = self.playlist.tracks[index].path.clone();
+        let peaks = crate::eq::band_waveform_peaks(&vec![0.5; 4096], 44_100, 64);
+        self.waveform_cache.insert(path, peaks);
+        self.selection.select_only(index);
+    }
+
+    /// The title of the track that plays or is about to.
+    pub(crate) fn in_play(&self) -> Option<&str> {
+        self.row_in_play().map(|i| self.playlist.tracks[i].title.as_str())
+    }
+
+    pub(crate) fn focused_title(&self) -> Option<&str> {
+        self.selected().map(|i| self.playlist.tracks[i].title.as_str())
+    }
+
+    pub(crate) fn titles(&self) -> Vec<&str> {
+        self.playlist.tracks.iter().map(|t| t.title.as_str()).collect()
+    }
+
+    pub(crate) fn select_rows(&mut self, rows: &[usize]) {
+        self.selection.clear();
+        for &row in rows {
+            self.selection.toggle(row);
+        }
+    }
+
+    pub(crate) fn crates_mut(&mut self) -> &mut Crates {
+        &mut self.crates
     }
 
     pub(crate) fn set_theme_for_test(&mut self, theme: ThemeChoice) {

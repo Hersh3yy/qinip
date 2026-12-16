@@ -10,6 +10,38 @@
 
 use eframe::egui::{self, Color32};
 
+const MEDIUM: &str = "Inter Medium";
+
+/// Inter, the interface font, in its medium weight: titles and headings.
+pub fn medium(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(MEDIUM.into()))
+}
+
+/// Put Inter in front of egui's own fonts, which stay behind it for the
+/// symbols Inter does not have (the transport icons).
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let fallback = fonts.families[&egui::FontFamily::Proportional].clone();
+    for (name, bytes, family) in [
+        (
+            "Inter",
+            include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice(),
+            egui::FontFamily::Proportional,
+        ),
+        (
+            MEDIUM,
+            include_bytes!("../assets/fonts/Inter-Medium.ttf").as_slice(),
+            egui::FontFamily::Name(MEDIUM.into()),
+        ),
+    ] {
+        let data = egui::FontData::from_static(bytes);
+        fonts.font_data.insert(name.to_owned(), data.into());
+        let order = std::iter::once(name.to_owned()).chain(fallback.clone());
+        fonts.families.insert(family, order.collect());
+    }
+    ctx.set_fonts(fonts);
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ThemeChoice {
     /// Follow the OS light/dark setting.
@@ -235,7 +267,7 @@ impl Palette {
             accent_text: rgb(0xB58900),
             on_accent: rgb(0x002B36),
             text: rgb(0x93A1A1),
-            text_weak: rgb(0x657B83),
+            text_weak: rgb(0x839496),
             row_bg: rgb(0x00212B),
             row_text: rgb(0xEEE8D5),
             focus_outline: rgb(0xEEE8D5),
@@ -243,7 +275,7 @@ impl Palette {
             fill_done: rgb(0x2F3D10),
             fill_busy: rgb(0x4A3C00),
             fill_pending: rgb(0x073642),
-            value_failed: rgb(0xDC322F),
+            value_failed: rgb(0xFF6B61),
             value_done: rgb(0x859900),
             value_busy: rgb(0xB58900),
             value_pending: rgb(0x586E75),
@@ -265,7 +297,7 @@ impl Palette {
             accent_text: rgb(0xCB4B16),
             on_accent: rgb(0xFDF6E3),
             text: rgb(0x586E75),
-            text_weak: rgb(0x93A1A1),
+            text_weak: rgb(0x657B83),
             row_bg: rgb(0xEEE8D5),
             row_text: rgb(0x073642),
             focus_outline: rgb(0x073642),
@@ -369,7 +401,11 @@ mod tests {
             for fill in [p.fill_failed, p.fill_done, p.fill_busy, p.fill_pending] {
                 assert!(contrast(p.row_text, fill) >= 4.5, "{choice:?} row text on fill");
             }
-            assert!(contrast(p.accent_text, p.panel) >= 3.0, "{choice:?} accent text");
+            assert!(contrast(p.accent_text, p.panel) >= 4.0, "{choice:?} accent text");
+            assert!(contrast(p.text_weak, p.panel) >= 4.0, "{choice:?} weak text");
+            for under in [p.panel, p.control, p.control_hover] {
+                assert!(contrast(p.value_failed, under) >= 3.0, "{choice:?} delete button");
+            }
             assert!(contrast(p.playhead, p.screen_bg) >= 4.5, "{choice:?} playhead");
         }
         let light = ThemeChoice::System.palette(Some(false));

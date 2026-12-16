@@ -8,8 +8,22 @@ Work in progress goes under **Unreleased**. `scripts/release.sh` turns that sect
 
 ### Added
 - Right-click → Move to “last folder”: after you move a track, the menu offers the same folder again, so the next one goes there without the folder picker. Qinip remembers it between launches.
+- Undo a move: the file goes back to its old folder and its row returns to the list. Use the button that appears in the top bar, or Cmd+Z (Ctrl+Z). Works for every move since you opened Qinip, newest first, up to 50.
+- Keyboard: Space plays and pauses, ↑ and ↓ go to the previous and next track (and play it while music is on), ← and → jump 10 seconds, M moves the selected tracks to the last folder.
+- A Year column, read from the file's tags and sortable.
+- The right-click menu acts on the whole selection: move, remove, delete, write tags, re-analyze.
+
+### Changed
+- The tempo light blinks on the kick drum. Qinip finds the kicks in the track and fits the beats to them, instead of counting from 0:00 at the tagged BPM. It also allows for the delay of your speakers or headphones. The loop buttons start on the same beats.
+- When you move, remove or delete the track that is playing, the next one starts.
+- The playlist: whole rows light up and can be clicked anywhere, numbers line up on the right, BPM shows one decimal, the green bars are gone, and the header stays in place when you scroll. A list of thousands scrolls smoothly.
+- Text is set in Inter. Weak text, the EQ labels and the red delete buttons are easier to read, above all in the light and Solarized themes.
 
 ### Fixed
+- Touching one EQ knob no longer cuts a hole in the sound around 350 Hz. The four bands add up to the original again, and turning a knob no longer clicks.
+- Songs in a Qinip rekordbox playlist are followed when you move the file, so rekordbox can still find them.
+- Everything fits the default window: the tempo light, the volume and the last columns used to fall off the right edge. In a narrow window the transport buttons move to their own row.
+- Arrows and ticks that showed as empty boxes.
 - Switching the Mac's output device while a track plays (AirPods on, a USB interface plugged in) no longer logs `audio stream error: default output device changed`; the sound follows the new device and the status line says so. When the device disappears and nothing replaces it, Qinip pauses, shows the audio banner, and reconnects by itself every two seconds; once an output is back it resumes the same track at the same position.
 
 ## [1.1.0] - 2026-11-12

@@ -6,6 +6,7 @@ use std::thread::{self, JoinHandle};
 use crate::decode::{decode_to_samples, DecodedAudio};
 use crate::dev;
 use crate::eq::{band_waveform_peaks, BandWaveform};
+use crate::kick::{find_kicks, Kick};
 
 /// Waveform resolution: min/max peaks per band across the track.
 const WAVEFORM_PEAKS: usize = 800;
@@ -26,6 +27,8 @@ pub enum WorkerUpdate {
         /// Computed here, not on the UI thread: four filters over a whole
         /// track take long enough to stall a frame.
         peaks: BandWaveform,
+        /// The kick drum hits, for the tempo light and the loops.
+        kicks: Vec<Kick>,
         autoplay: bool,
     },
     Failed {
@@ -112,14 +115,17 @@ fn worker_loop(job_rx: Receiver<WorkerJob>, update_tx: Sender<WorkerUpdate>) {
         dev::log_timing(&format!("decode {path_display}"), start);
 
         let peak_start = std::time::Instant::now();
-        let peaks = band_waveform_peaks(&audio.downmix_to_mono(), audio.sample_rate, WAVEFORM_PEAKS);
-        dev::log_timing("band waveform peaks", peak_start);
+        let mono = audio.downmix_to_mono();
+        let peaks = band_waveform_peaks(&mono, audio.sample_rate, WAVEFORM_PEAKS);
+        let kicks = find_kicks(&mono, audio.sample_rate);
+        dev::log_timing("band waveform peaks and kicks", peak_start);
 
         if update_tx
             .send(WorkerUpdate::TrackReady {
                 path,
                 audio,
                 peaks,
+                kicks,
                 autoplay,
             })
             .is_err()

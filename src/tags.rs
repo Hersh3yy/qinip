@@ -12,6 +12,8 @@ pub struct TaggedAnalysis {
     pub bpm: Option<f32>,
     /// Qinip's key name, e.g. "A Minor".
     pub key: Option<String>,
+    /// The year the track came out.
+    pub year: Option<u16>,
 }
 
 fn text_of(tag: &Tag, ids: &[&str]) -> Option<String> {
@@ -37,7 +39,19 @@ pub fn read_analysis_tags(path: &Path) -> TaggedAnalysis {
     TaggedAnalysis {
         bpm: text_of(&tag, &["TBPM", "TBP"]).and_then(|t| parse_bpm(&t)),
         key: text_of(&tag, &["TKEY", "TKE"]).and_then(|t| normalize_key_tag(&t)),
+        // Recording date (what shops and tag editors fill in as "year"), then
+        // the older year frame, the release date and the original release.
+        year: ["TDRC", "TYER", "TYE", "TDRL", "TDOR", "TORY"]
+            .iter()
+            .find_map(|id| text_of(&tag, &[id]).and_then(|t| parse_year(&t))),
     }
+}
+
+/// "2026", "2026-04-23" and "2026-04-23T10:00" all read as 2026.
+pub fn parse_year(text: &str) -> Option<u16> {
+    let digits = text.trim().get(..4)?;
+    let year: u16 = digits.parse().ok()?;
+    (1900..=2100).contains(&year).then_some(year)
 }
 
 /// "120", "120.00", "121,9" and "120 BPM" all read as a tempo; nonsense and
@@ -149,6 +163,24 @@ mod tests {
         tag.set_text("TKEY", "Bbm");
         tag.write_to_path(&path, Version::Id3v24).unwrap();
         assert_eq!(read_analysis_tags(&path).key.as_deref(), Some("A# Minor"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reads_the_year_in_either_tag_version() {
+        assert_eq!(parse_year("2026-04-23"), Some(2026));
+        assert_eq!(parse_year(" 1998 "), Some(1998));
+        assert_eq!(parse_year("0000"), None);
+        assert_eq!(parse_year("98"), None);
+        assert_eq!(parse_year("é98"), None);
+
+        let path = scratch_mp3("year.mp3");
+        for (id, version) in [("TYER", Version::Id3v23), ("TDRC", Version::Id3v24)] {
+            let mut tag = Tag::new();
+            tag.set_text(id, "2019");
+            tag.write_to_path(&path, version).unwrap();
+            assert_eq!(read_analysis_tags(&path).year, Some(2019), "{id}");
+        }
         let _ = std::fs::remove_file(&path);
     }
 

@@ -22,7 +22,7 @@ Same idea here: load a bunch of songs, crack one open, see the waveform inside. 
 
 ## Features
 
-- Load folders of MP3s — playlist with sortable columns (BPM, key, Camelot, duration…)
+- Load folders of MP3s — playlist with sortable columns (BPM, key, Camelot, year, time…)
 - Coloured 4-band waveform + EQ knobs — see and shape what's inside each track
 - BPM, musical key, and Camelot wheel codes — analyzed in the background
 - Transport controls, gapless autoplay, write BPM/key back to file tags
@@ -116,11 +116,11 @@ Qinip makes no network connections, needs no account, and only reads your music 
 ## Quick start
 
 1. Click **Load Folder** (or drag a folder / MP3s onto the window).
-2. Wait for the **Title** bar to fill (decode → analyze). BPM / Key / Camelot appear when done.
+2. BPM / Key / Camelot show "…" while Qinip listens and appear when done.
 3. **Double-click** a track (or select it and press **Enter**) to play.
 4. Use the **waveform** to seek; use **EQ knobs** and **Transport** buttons beside them.
 5. With **Autoplay** on, the next track starts with minimal gap (once you've listened long enough — see Columns → Played).
-6. **Right-click** a track title for file actions (move, write tags, delete).
+6. **Right-click** a track for file actions (move, write tags, delete). **M** moves it to the folder you used last, **Cmd+Z** takes the move back.
 
 ---
 
@@ -134,14 +134,21 @@ Qinip makes no network connections, needs no account, and only reads your music 
 | **Shift+click** / **Cmd+click** (Ctrl on Windows) | Extend the selection as a range / toggle one row |
 | **Cmd+A** (Ctrl+A) | Select every track; **Esc** collapses back to one |
 | **Double-click** or **Enter** | Play the selected track |
+| **Space** | Play / pause |
+| **↑** / **↓** | Previous / next track; while music is on, it plays right away |
+| **←** / **→** | Jump 10 seconds back / forward |
+| **M** | Move the selected track(s) to the folder you used last (asks for one the first time) |
+| **Cmd+Z** (Ctrl+Z) | Undo the last move: the file goes back and so does its row. The same button is in the top bar |
 | **Backspace** (Mac) / **Delete** | Remove the selected track(s) from the playlist only — **never deletes files** |
 | **Clear Playlist** | Empties the list and stops playback (files stay on disk) |
 | **Load Folder** / drop folders or files | **Adds** to the existing list (skips duplicates). Each folder becomes its own group with a header in the unsorted view; drop several at once and they all load. |
-| **Right-click** title | Context menu (see below) |
+| **Right-click** a row | Context menu (see below) |
 | **Column header click** | Sort asc → desc → off (click again to cycle) |
 | **Drag column header edge** | Resize column |
 
 ### Right-click menu
+
+With several tracks selected, everything except **Play** and **Open enclosing folder** acts on all of them.
 
 | Action | Result |
 |--------|--------|
@@ -149,7 +156,7 @@ Qinip makes no network connections, needs no account, and only reads your music 
 | **Remove from playlist** | Drop from the list only (file stays on disk) |
 | **Open enclosing folder** | Opens the containing folder in Finder / Explorer |
 | **Move to “…”** | Moves the MP3 to the folder you moved the last one to, without asking where. Shows up after your first move and is remembered between launches |
-| **Move to folder…** | Pick a destination; moves the MP3 on disk (works across drives) and removes it from the playlist. If a file with the same name exists there, you're asked whether to replace it |
+| **Move to folder…** | Pick a destination; moves the MP3 on disk (works across drives) and removes it from the playlist; if it was playing, the next track starts. A Qinip rekordbox playlist that has the song follows it. If a file with the same name exists there, you're asked whether to replace it |
 | **Add to Rekordbox playlist ▸** | Put the song (or the whole selection) in a Qinip playlist that rekordbox can import (see below) |
 | **Write BPM/Key tags** | Writes analysis into the file's ID3 tags (`TBPM`, `TKEY` as `Am`/`F#`), only filling missing tags. Requires analysis finished |
 | **Re-analyze BPM/Key** | Ignore the BPM/key stored in the file and let Qinip listen again |
@@ -161,20 +168,19 @@ Qinip makes no network connections, needs no account, and only reads your music 
 |--------|---------|
 | **#** | Track number from tags (if present) |
 | **Artist** | From tags, or "Unknown Artist" |
-| **Title** | From tags, or filename; bar fills while loading/analyzing |
-| **Duration** | Length |
+| **Title** | From tags, or filename. Hover it for the filename |
+| **Year** | From tags; "—" when the file has none |
+| **Time** | Length |
 | **BPM** | From the file's tag when it has one, else measured by Qinip. Hover the value to see which |
 | **Key** | From the file's tag (`Am`, `8A`, `A Minor` are all understood), else detected by Qinip |
 | **Camelot** | Same key as Camelot wheel code (e.g. `8A`) |
 | **Played** | ✓ after you've listened ≥ ~20 seconds (pauses don't count) |
 
-Hover the title to see the original filename.
-
 ### Transport
 
 - **Transport buttons** (beside the EQ knobs): Previous · Play/Pause · Next · Stop · ±10s seek · Shuffle · Repeat (click to cycle off → all → one).
 - **Shuffle** plays every track once in random order before repeating any; **Previous** steps back through what actually played. **Repeat one** replays the track at its end, but **Next** still moves on.
-- **Tempo** light (right of the loop buttons): pulses on every beat Qinip heard, with the BPM. The 2/4/8/16 loop buttons snap to that beat grid.
+- **Tempo** light (right of the loop buttons): blinks on the kick drum, with the BPM. Qinip finds the kicks in the track and keeps counting through a breakdown. The 2/4/8/16 loop buttons start on those beats.
 - **Seek bar** (bottom): drag to jump in time.
 - **Volume** (right of the transport buttons): fader with % readout; the speaker button mutes and unmutes. Volume is remembered between launches.
 - **Autoplay**: when on, plays the next playlist row after the current track finishes (gapless when the next file is already decoded), but only if that track was "played" (20 s listened, or 80 % of a track shorter than 25 s).

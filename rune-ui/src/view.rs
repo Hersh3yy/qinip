@@ -18,7 +18,6 @@ use std::f32::consts::{PI, TAU};
 use qinip::eq::BAND_LABELS;
 use qinip::playlist::{AnalysisState, TrackEntry};
 use qinip::theme::ThemeChoice;
-use qinip::transport::beat_phase;
 use rune::{
     Align, Color, Cursor, Cx, Drag, El, FileDialogOptions, LineCap, Path, Phase, PointerPress, PopupItem, PopupMenu,
     Shape, TextStyle, Tx, canvas, col, el, row, spacer, text,
@@ -713,7 +712,7 @@ fn tempo_light(s: &App) -> El {
     let ink = s.ink;
     let cyan = colors::rgb(76, 201, 240);
     let bpm = s.current_bpm().filter(|b| *b > 0.0);
-    let glow = bpm.map_or(0.0, |b| (1.0 - beat_phase(s.position_secs, b)).powi(3));
+    let glow = if s.is_playing { s.beat_glow() } else { 0.0 };
     let light = el()
         .key("tempo-light")
         .size(16.0, 16.0)
