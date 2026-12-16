@@ -6,6 +6,8 @@ Work in progress goes under **Unreleased**. `scripts/release.sh` turns that sect
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
 ### Added
 - Right-click → Move to “last folder”: after you move a track, the menu offers the same folder again, so the next one goes there without the folder picker. Qinip remembers it between launches.
 - Undo a move: the file goes back to its old folder and its row returns to the list. Use the button that appears in the top bar, or Cmd+Z (Ctrl+Z). Works for every move since you opened Qinip, newest first, up to 50.
@@ -74,6 +76,7 @@ Work in progress goes under **Unreleased**. `scripts/release.sh` turns that sect
 
 First public release (then called DJ Player): playlist with sortable columns, coloured 4-band waveform, EQ knobs, background BPM/key/Camelot analysis, gapless autoplay, beat loops, and right-click file actions.
 
-[Unreleased]: https://github.com/Hersh3yy/qinip/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Hersh3yy/qinip/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Hersh3yy/qinip/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Hersh3yy/qinip/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Hersh3yy/qinip/releases/tag/v1.0.0
