@@ -33,10 +33,10 @@ cargo run --release
 ### Picking up on another laptop
 
 ```bash
-git clone git@github.com:Hersh3yy/qinip.git && cd qinip && git checkout feat/1.2 && rustup update stable && cargo run --release
+git clone git@github.com:Hersh3yy/qinip.git && cd qinip && rustup update stable && cargo run --release
 ```
 
-Already cloned: `git fetch && git checkout feat/1.2 && git pull`. Read this file's Status, Issues and the newest Diary entry first; the first open roadmap item is the one to do.
+Already cloned: `git fetch && git checkout master && git pull`. Read this file's Status, Issues and the newest Diary entry first; the first open roadmap item is the one to do.
 
 ### Developer setup, Mac
 
@@ -67,7 +67,7 @@ Plain-words version, with the why and the launch checklist: `docs/releasing.md`.
 
 ## Status
 
-1.2 is built on the local branch `feat/1.2` (2026-12-16): the changelog's Unreleased section is its feature list. Tests and clippy are green; nobody has listened to it yet, and it is not merged or released.
+1.2 is merged into `master` (2026-12-16): the changelog's Unreleased section is its feature list. Tests and clippy are green, and Hiren approved it after using it on his Mac. It is not released yet, and the Windows version has only been compiled.
 
 v1.1.0 (2026-11-12) is the public release; the repo went public on 2026-11-20, so the README's download links work for everyone. `master` carries two unreleased things: the output-device fix (a changed default device is followed quietly, a lost one is reconnected and playback resumes) under Unreleased in `CHANGELOG.md`, and `rune-ui/`, the 2.0 experiment on Rune (own workspace: Flat, Liquid Metal and Disco Ball skins, sortable table, the EQ as a mixer channel strip beside the waveform), installed as `~/Applications/Qinip Rune.app` by `rune-ui/make-app.sh`. Still unverified by a human: the Windows installer on a real PC, media keys in the bundle, header sorting and the knobs in Qinip Rune (headless snapshots only). Licence stays GPL-3.0-or-later; with aubio gone it is a choice, not an obligation.
 
@@ -188,21 +188,21 @@ Qinip opens the *default output* AudioUnit, not one device. When the user switch
 
 ## Roadmap — near future
 
-v1.1.0 is public. 1.2 is built on `feat/1.2` and waits for Hiren's ears and a merge. After that: the post, then 2.0 on Rune.
+v1.1.0 is public. 1.2 is on `master` and waits for a release. After that: the post, then 2.0 on Rune.
 
-- [x] EQ: the four bands add up to the original; no hole at 350 Hz. On `feat/1.2`, unreleased. <!-- id:p27 cu:123kjkdu01b -->
-- [x] Moving, removing or deleting the playing track starts the next one. On `feat/1.2`, unreleased. <!-- id:p28 cu:123kjkdu01c -->
-- [x] Keyboard: Space, arrows, M (move to last folder), Cmd+Z. On `feat/1.2`, unreleased. <!-- id:p29 cu:123kjkdu01d -->
-- [x] The context menu acts on the whole selection. On `feat/1.2`, unreleased. <!-- id:p30 cu:123kjkdu01e -->
-- [x] Undo a move, files and rows. On `feat/1.2`, unreleased. <!-- id:p31 cu:123kjkdu01f -->
-- [x] Qinip rekordbox playlists follow a moved file. On `feat/1.2`, unreleased. <!-- id:p32 cu:123kjkdu01g -->
-- [x] Everything fits 1100 px; below about 1040 the transport gets its own row. On `feat/1.2`, unreleased. <!-- id:p33 cu:123kjkdu01h -->
-- [x] Real arrows and ticks instead of boxes. On `feat/1.2`, unreleased. <!-- id:p34 cu:123kjkdu01j -->
-- [x] Painted rows: whole-row highlight, no green bars, only visible rows drawn. On `feat/1.2`, unreleased. <!-- id:p35 cu:123kjkdu01k -->
-- [x] Inter, right-aligned numbers, BPM with one decimal. On `feat/1.2`, unreleased. <!-- id:p36 cu:123kjkdu01m -->
-- [x] Readable labels and delete buttons in every theme (contrast tested). On `feat/1.2`, unreleased. <!-- id:p37 cu:123kjkdu01n -->
-- [x] Year column from the tags. On `feat/1.2`, unreleased. <!-- id:p38 cu:123kjkdu01p -->
-- [x] Tempo light and loops follow the kick drum. On `feat/1.2`, unreleased. <!-- id:p39 cu:123kjkdu01q -->
+- [x] EQ: the four bands add up to the original; no hole at 350 Hz. On `master`, unreleased. <!-- id:p27 cu:123kjkdu01b -->
+- [x] Moving, removing or deleting the playing track starts the next one. On `master`, unreleased. <!-- id:p28 cu:123kjkdu01c -->
+- [x] Keyboard: Space, arrows, M (move to last folder), Cmd+Z. On `master`, unreleased. <!-- id:p29 cu:123kjkdu01d -->
+- [x] The context menu acts on the whole selection. On `master`, unreleased. <!-- id:p30 cu:123kjkdu01e -->
+- [x] Undo a move, files and rows. On `master`, unreleased. <!-- id:p31 cu:123kjkdu01f -->
+- [x] Qinip rekordbox playlists follow a moved file. On `master`, unreleased. <!-- id:p32 cu:123kjkdu01g -->
+- [x] Everything fits 1100 px; below about 1040 the transport gets its own row. On `master`, unreleased. <!-- id:p33 cu:123kjkdu01h -->
+- [x] Real arrows and ticks instead of boxes. On `master`, unreleased. <!-- id:p34 cu:123kjkdu01j -->
+- [x] Painted rows: whole-row highlight, no green bars, only visible rows drawn. On `master`, unreleased. <!-- id:p35 cu:123kjkdu01k -->
+- [x] Inter, right-aligned numbers, BPM with one decimal. On `master`, unreleased. <!-- id:p36 cu:123kjkdu01m -->
+- [x] Readable labels and delete buttons in every theme (contrast tested). On `master`, unreleased. <!-- id:p37 cu:123kjkdu01n -->
+- [x] Year column from the tags. On `master`, unreleased. <!-- id:p38 cu:123kjkdu01p -->
+- [x] Tempo light and loops follow the kick drum. On `master`, unreleased. <!-- id:p39 cu:123kjkdu01q -->
 - [x] Decide and do: make the repo public. Done 2026-11-20 (history scanned for keys first: clean; the ZHU MP3 stays by Hiren's decision); the dmg link now 302s to the v1.1.0 asset. <!-- id:p14 cu:123kjkdqc95 -->
 - [ ] Test the Cut release button once: Actions → Cut release → version `1.1.1` → tick "Only check". It must end green without committing anything. <!-- id:p15 cu:123kjkdqc96 -->
 - [ ] Post: `docs/launch/instagram-post.md`, after p14 and after downloading the dmg yourself in Safari. <!-- id:p16 cu:123kjkdqc97 -->
@@ -279,7 +279,7 @@ v1.1.0 is public. 1.2 is built on `feat/1.2` and waits for Hiren's ears and a me
 <!-- Newest first. One entry per working session. Terse, factual, honest. Append only. -->
 
 ### 2026-12-16 — 1.2 built
-- A look-and-feel round first (findings and three mockups, kept outside the repo); Hiren picked findings 1 to 11 for 1.2 and asked for a year column and a tempo light that blinks on the kick. All built on `feat/1.2`, one commit, not pushed.
+- A look-and-feel round first (findings and three mockups, kept outside the repo); Hiren picked findings 1 to 11 for 1.2 and asked for a year column and a tempo light that blinks on the kick. All built on `feat/1.2`, one commit. Merged into `master` the same day, after Hiren used it and approved.
 - New: `src/kick.rs` (kick detection and beat grid), `src/app/playlist_view.rs` (the table, split out of `app.rs`), Inter in `assets/fonts/`.
 - Checked: unit and UI tests, strict clippy, `cargo check` of `rune-ui`, renders of all themes at 1100x700 and 760x520, beats against rekordbox's grids for 61 tracks, 0.3 ms per frame with 2,000 tracks. Not checked: listening by a human, Windows, the packaged app.
 
