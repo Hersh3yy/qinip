@@ -119,3 +119,72 @@ fn loads_a_folder_analyzes_and_clears() {
     assert_eq!(harness.state().track_count(), 0, "{}", harness.state().status());
     assert!(harness.state().status().starts_with("Cleared"));
 }
+
+/// Right-click a row's title. The title cell is painted (it has no label to
+/// look up), so aim just left of the duration cell of the same row.
+fn right_click_row(harness: &mut Harness<'_, QinipApp>, row: usize) {
+    let duration = harness
+        .get_all_by_label("--:--")
+        .nth(row)
+        .expect("row is on screen")
+        .rect();
+    let pos = egui::pos2(duration.left() - 60.0, duration.center().y);
+    harness.hover_at(pos);
+    harness.run_steps(1);
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(1);
+    }
+    harness.run_steps(3);
+}
+
+#[test]
+fn context_menu_offers_the_last_move_folder() {
+    let root = std::env::temp_dir().join(format!("qinip-last-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (from, to) = (root.join("2026"), root.join("2027 collection"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    for name in ["one.mp3", "three.mp3", "two.mp3"] {
+        std::fs::write(from.join(name), b"not really audio").unwrap();
+    }
+    const ITEM: &str = "Move to “2027 collection”";
+
+    let mut harness = harness();
+    harness.run_steps(2);
+    harness.state_mut().load_folder(from.clone());
+    harness.run_steps(3);
+    assert_eq!(harness.state().track_count(), 3);
+
+    // Nothing moved yet: only the folder picker is offered.
+    right_click_row(&mut harness, 0);
+    assert!(harness.query_by_label("Move to folder…").is_some());
+    assert!(harness.query_by_label(ITEM).is_none());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    harness.state_mut().move_into(0, &to);
+    harness.run_steps(3);
+    assert_eq!(harness.state().track_count(), 2);
+
+    right_click_row(&mut harness, 1);
+    save_render(&mut harness, "08-move-to-last-folder");
+    harness.get_by_label(ITEM).click();
+    harness.run_steps(3);
+    assert!(to.join("two.mp3").exists() && !from.join("two.mp3").exists());
+    assert_eq!(harness.state().track_count(), 1, "{}", harness.state().status());
+
+    // The folder is gone (renamed, or its drive unplugged): the track stays put.
+    std::fs::remove_dir_all(&to).unwrap();
+    harness.state_mut().move_into(0, &to);
+    assert!(from.join("three.mp3").exists());
+    assert_eq!(harness.state().track_count(), 1);
+    assert!(harness.state().status().contains("Can't find the folder"), "{}", harness.state().status());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

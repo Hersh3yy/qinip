@@ -95,11 +95,20 @@ struct Settings {
     theme: ThemeChoice,
     repeat: RepeatMode,
     shuffle: bool,
+    /// Where the last track was moved to; the context menu offers it again.
+    last_move_folder: Option<PathBuf>,
     /// Qinip's rekordbox playlists ("crates"), exported as rekordbox XML.
     crates: Crates,
 }
 
-/// What happens when the playing track ends (and what Next does).
+/// A folder's own name for the menu; the whole path for a drive root.
+fn folder_name(folder: &Path) -> String {
+    folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| folder.display().to_string())
+}
+
 /// Modal state for "Move to folder…": a plain alert, or the replace/cancel
 /// prompt when the destination already has a file with that name.
 #[derive(Clone)]
@@ -112,6 +121,7 @@ enum MoveDialog {
     },
 }
 
+/// What happens when the playing track ends (and what Next does).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum RepeatMode {
     /// Stop after the last track.
@@ -150,6 +160,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             repeat: RepeatMode::Off,
             shuffle: false,
+            last_move_folder: None,
             crates: Crates::default(),
         }
     }
@@ -209,6 +220,8 @@ pub struct QinipApp {
     /// When set, show a confirm dialog before deleting this playlist index from disk.
     confirm_delete: Option<usize>,
     move_dialog: Option<MoveDialog>,
+    /// The folder the last track was moved to (kept between launches).
+    last_move_folder: Option<PathBuf>,
     playlist_sort: Option<(SortColumn, SortDirection)>,
     playlist_columns: PlaylistColumns,
     /// True once we've queued the upcoming track for gapless autoplay.
@@ -321,6 +334,7 @@ impl QinipApp {
             last_listen_at: None,
             confirm_delete: None,
             move_dialog: None,
+            last_move_folder: settings.last_move_folder,
             playlist_sort: None,
             playlist_columns: PlaylistColumns::default(),
             autoplay_preloaded: false,
@@ -1251,6 +1265,7 @@ impl QinipApp {
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
             .unwrap_or("folder");
+        self.last_move_folder = new_path.parent().map(Path::to_path_buf);
         self.remove_from_playlist(index);
         self.status_message = format!("Moved to {folder_label} (removed from playlist)");
         dev::log(format!(
@@ -1277,7 +1292,19 @@ impl QinipApp {
         self.try_move(index, old_path, new_path);
     }
 
+    /// "Move to folder…": ask where, then move.
     fn move_to_folder(&mut self, index: usize) {
+        let Some(folder) = rfd::FileDialog::new()
+            .set_title("Move track to folder")
+            .pick_folder()
+        else {
+            return;
+        };
+        self.move_into(index, &folder);
+    }
+
+    /// Move a track into `folder`, asking first when that name is taken there.
+    pub(crate) fn move_into(&mut self, index: usize, folder: &Path) {
         let Some(old_path) = self.playlist.tracks.get(index).map(|t| t.path.clone()) else {
             return;
         };
@@ -1285,13 +1312,11 @@ impl QinipApp {
             self.show_move_alert("Move failed: invalid path");
             return;
         };
-
-        let Some(folder) = rfd::FileDialog::new()
-            .set_title("Move track to folder")
-            .pick_folder()
-        else {
+        // The remembered folder may be renamed, deleted or on an unplugged drive.
+        if !folder.is_dir() {
+            self.show_move_alert(format!("Can't find the folder {}.", folder.display()));
             return;
-        };
+        }
 
         let new_path = folder.join(&file_name);
         if new_path == old_path {
@@ -2180,6 +2205,7 @@ impl eframe::App for QinipApp {
                 theme: self.theme,
                 repeat: self.repeat,
                 shuffle: self.shuffle,
+                last_move_folder: self.last_move_folder.clone(),
                 crates: Crates::default(),
             },
         );
@@ -2419,6 +2445,7 @@ impl eframe::App for QinipApp {
             let mut pending_remove = None;
             let mut pending_delete = None;
             let mut pending_move = None;
+            let mut pending_move_last = None;
             let mut pending_tags = None;
             let mut pending_reanalyze = None;
             let mut pending_open_folder = None;
@@ -2615,6 +2642,15 @@ impl eframe::App for QinipApp {
                                         ui.close();
                                     }
                                     ui.separator();
+                                    if let Some(folder) = &self.last_move_folder
+                                        && ui
+                                            .button(format!("Move to “{}”", folder_name(folder)))
+                                            .on_hover_text(folder.display().to_string())
+                                            .clicked()
+                                    {
+                                        pending_move_last = Some((index, folder.clone()));
+                                        ui.close();
+                                    }
                                     if ui.button("Move to folder…").clicked() {
                                         pending_move = Some(index);
                                         ui.close();
@@ -2694,6 +2730,9 @@ impl eframe::App for QinipApp {
             }
             if let Some(index) = pending_move {
                 self.move_to_folder(index);
+            }
+            if let Some((index, folder)) = pending_move_last {
+                self.move_into(index, &folder);
             }
             if let Some(index) = pending_tags {
                 self.write_tags_for(index);

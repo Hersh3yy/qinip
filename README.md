@@ -148,6 +148,7 @@ Qinip makes no network connections, needs no account, and only reads your music 
 | **Play** | Start the track |
 | **Remove from playlist** | Drop from the list only (file stays on disk) |
 | **Open enclosing folder** | Opens the containing folder in Finder / Explorer |
+| **Move to “…”** | Moves the MP3 to the folder you moved the last one to, without asking where. Shows up after your first move and is remembered between launches |
 | **Move to folder…** | Pick a destination; moves the MP3 on disk (works across drives) and removes it from the playlist. If a file with the same name exists there, you're asked whether to replace it |
 | **Add to Rekordbox playlist ▸** | Put the song (or the whole selection) in a Qinip playlist that rekordbox can import (see below) |
 | **Write BPM/Key tags** | Writes analysis into the file's ID3 tags (`TBPM`, `TKEY` as `Am`/`F#`), only filling missing tags. Requires analysis finished |

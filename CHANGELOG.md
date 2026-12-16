@@ -6,6 +6,9 @@ Work in progress goes under **Unreleased**. `scripts/release.sh` turns that sect
 
 ## [Unreleased]
 
+### Added
+- Right-click → Move to “last folder”: after you move a track, the menu offers the same folder again, so the next one goes there without the folder picker. Qinip remembers it between launches.
+
 ### Fixed
 - Switching the Mac's output device while a track plays (AirPods on, a USB interface plugged in) no longer logs `audio stream error: default output device changed`; the sound follows the new device and the status line says so. When the device disappears and nothing replaces it, Qinip pauses, shows the audio banner, and reconnects by itself every two seconds; once an output is back it resumes the same track at the same position.
 
